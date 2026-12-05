@@ -41,7 +41,8 @@ static rmd_bytes stroked_page(size_t n, size_t m) {
     strokes[i] = rm_draft_stroke_make(RM_TOOL_BALLPOINT_2, RM_COLOR_BLACK,
                                       points + i * m, m);
   }
-  rm_page_draft draft = {.sheet = {1404, 1872, 1404, 1872},
+  rm_page_draft draft = {.author = {0x52, 0x4d, 0x52, 0x01},
+                         .sheet = {1404, 1872, 1404, 1872},
                          .column = rm_draft_column_of(RM_COLUMN_MEDIUM),
                          .strokes = strokes,
                          .stroke_count = n};
@@ -939,7 +940,8 @@ static rmd_bytes progress_page(void) {
                              rm_draft_point_make(20, 50)};
   rm_draft_stroke stroke =
       rm_draft_stroke_make(RM_TOOL_BALLPOINT_2, RM_COLOR_BLACK, points, 2);
-  rm_page_draft draft = {.sheet = {1404, 1872, 1404, 1872},
+  rm_page_draft draft = {.author = {0x52, 0x4d, 0x52, 0x01},
+                         .sheet = {1404, 1872, 1404, 1872},
                          .column = rm_draft_column_of(RM_COLUMN_MEDIUM),
                          .strokes = &stroke,
                          .stroke_count = 1,
@@ -1134,7 +1136,8 @@ static rmd_bytes progress_large_page(void) {
   for (size_t i = 0; i < STROKES; i++)
     strokes[i] = rm_draft_stroke_make(RM_TOOL_FINELINER_2, RM_COLOR_BLACK,
                                       points + i * POINTS, POINTS);
-  rm_page_draft draft = {.sheet = {1404, 1872, 1404, 1872},
+  rm_page_draft draft = {.author = {0x52, 0x4d, 0x52, 0x01},
+                         .sheet = {1404, 1872, 1404, 1872},
                          .column = rm_draft_column_of(RM_COLUMN_MEDIUM),
                          .strokes = strokes,
                          .stroke_count = STROKES};
