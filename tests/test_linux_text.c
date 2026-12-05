@@ -23,7 +23,8 @@ static void archive_text(const rmr_linux_fonts* fonts) {
                             .y = 200,
                             .width = 80,
                             .height = 80};
-  rm_page_draft draft = {.sheet = {1404, 1872, 1404, 1872},
+  rm_page_draft draft = {.author = {0x52, 0x4d, 0x52, 0x01},
+                         .sheet = {1404, 1872, 1404, 1872},
                          .column = rm_draft_column_of(RM_COLUMN_MEDIUM),
                          .paragraphs = &paragraph,
                          .paragraph_count = 1,

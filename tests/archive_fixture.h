@@ -14,7 +14,7 @@
  * RMR_PDF_GRAIN_GROUP changes its output. */
 #ifndef ARCHIVE_FIXTURE_H
 #define ARCHIVE_FIXTURE_H
-#include <rmlines/parser.h>
+#include <rmlines/rmlines.h>
 #include <rmlines/writer.h>
 #include <rmrender/archive.h>
 #include <rmrender/pdf.h>
@@ -41,7 +41,8 @@ static rmd_bytes stroked_page(size_t n, size_t m) {
     strokes[i] = rm_draft_stroke_make(RM_TOOL_BALLPOINT_2, RM_COLOR_BLACK,
                                       points + i * m, m);
   }
-  rm_page_draft draft = {.sheet = {1404, 1872, 1404, 1872},
+  rm_page_draft draft = {.author = {0x52, 0x4d, 0x52, 0x01},
+                         .sheet = {1404, 1872, 1404, 1872},
                          .column = rm_draft_column_of(RM_COLUMN_MEDIUM),
                          .strokes = strokes,
                          .stroke_count = n};
@@ -125,6 +126,59 @@ static size_t strokes_on(const rmr_archive_document* d, size_t i) {
   rm_page_free(page);
   return n;
 }
+
+/* A listed page and its ink share a page slot. Only recovery adds pages. */
+static void archive_page_limit(void) {
+  const char* ids[] = {"P"};
+  built_archive a = {0};
+  rmd_bytes blank = {(const uint8_t*)RM_HEADER, RM_HEADER_LENGTH};
+  put_content(&a, ids, 1, nullptr, 0, nullptr);
+  put_file(&a, CASE_DOC "/P.rm", blank);
+  put_file(&a, CASE_DOC "/Q.rm", blank);
+  put_file(&a, CASE_DOC "/folder/Q.rm", blank);
+  rmd_archive archive = {.files = a.files, .count = a.count};
+  rmr_limits limits = rmr_limits_default();
+  rmr_archive_document* d = nullptr;
+  limits.maximum_draws = 1;
+  OK(rmr_archive_document_create(&archive, CASE_DOC, false, &limits, &d,
+                                 nullptr));
+  CHECK(rmr_archive_document_count(d) == 1);
+  rmr_archive_document_free(d);
+  d = nullptr;
+  CHECK(rmr_archive_document_create(&archive, CASE_DOC, true, &limits, &d,
+                                    nullptr) == RMR_ERR_LIMIT &&
+        !d);
+
+  limits.maximum_draws = 2;
+  OK(rmr_archive_document_create(&archive, CASE_DOC, true, &limits, &d,
+                                 nullptr));
+  CHECK(rmr_archive_document_count(d) == 2 &&
+        !strcmp(rmr_archive_document_page(d, 1)->id, "Q"));
+  rmr_archive_document_free(d);
+  archive_free(&a);
+}
+
+#if RMLINES_VERSION_MAJOR > 1 || RMLINES_VERSION_MINOR >= 2
+static void newer_block(void) {
+  /* A v6 SceneInfo block requiring reader version 2. */
+  static const uint8_t bytes[] = RM_HEADER "\0\0\0\0\0\2\2\x0d";
+  built_archive a = {0};
+  put_file(&a, CASE_DOC "/P.rm", (rmd_bytes){bytes, sizeof bytes - 1});
+  rmr_archive_document* d = open_archive(&a, false);
+  rm_page* page = nullptr;
+  rmr_error error = {0};
+  CHECK(rmr_archive_document_parse_page(d, 0, &page, &error) ==
+            RMR_ERR_UNSUPPORTED &&
+        error.code == RMR_ERR_UNSUPPORTED && !page);
+
+  rmr_status unreadable = RMR_OK;
+  OK(rmr_archive_document_read_page(d, 0, &page, &unreadable, nullptr));
+  CHECK(unreadable == RMR_ERR_UNSUPPORTED && page->stroke_count == 0);
+  rm_page_free(page);
+  rmr_archive_document_free(d);
+  archive_free(&a);
+}
+#endif
 
 /* A page ID's .rm files: the last in archive order is the page's, whichever
  * folder it is in; recovery takes unlisted files by name order, one per
@@ -886,7 +940,8 @@ static rmd_bytes progress_page(void) {
                              rm_draft_point_make(20, 50)};
   rm_draft_stroke stroke =
       rm_draft_stroke_make(RM_TOOL_BALLPOINT_2, RM_COLOR_BLACK, points, 2);
-  rm_page_draft draft = {.sheet = {1404, 1872, 1404, 1872},
+  rm_page_draft draft = {.author = {0x52, 0x4d, 0x52, 0x01},
+                         .sheet = {1404, 1872, 1404, 1872},
                          .column = rm_draft_column_of(RM_COLUMN_MEDIUM),
                          .strokes = &stroke,
                          .stroke_count = 1,
@@ -1081,7 +1136,8 @@ static rmd_bytes progress_large_page(void) {
   for (size_t i = 0; i < STROKES; i++)
     strokes[i] = rm_draft_stroke_make(RM_TOOL_FINELINER_2, RM_COLOR_BLACK,
                                       points + i * POINTS, POINTS);
-  rm_page_draft draft = {.sheet = {1404, 1872, 1404, 1872},
+  rm_page_draft draft = {.author = {0x52, 0x4d, 0x52, 0x01},
+                         .sheet = {1404, 1872, 1404, 1872},
                          .column = rm_draft_column_of(RM_COLUMN_MEDIUM),
                          .strokes = strokes,
                          .stroke_count = STROKES};

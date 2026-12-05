@@ -670,6 +670,13 @@ static void options(void) {
 }
 
 int main(void) {
+  rmr_pdf_text failed = {0};
+  CHECK(rmr_pdf_text_reserve(&failed, RMR_PDF_NUMBER_SIZE));
+  CHECK(!rmr_pdf_text_reserve(&failed, SIZE_MAX));
+  rmr_pdf_text_number(&failed, 12.5, 2);
+  CHECK(failed.failed && failed.size == 0);
+  rmr_pdf_text_free(&failed);
+
   numbers();
   pipeline();
   builder();

@@ -6,9 +6,9 @@ name: C23
 on: [push, pull_request]
 # The sibling libraries every job builds against: the latest releases.
 env:
-  RMLINES_REF: v1.2.0
-  RMDOC_REF: v1.1.0
-  RMMARKS_REF: v1.1.0
+  RMLINES_REF: v1.2.1
+  RMDOC_REF: v1.2.0
+  RMMARKS_REF: v1.1.3
 jobs:
   core:
     runs-on: ubuntu-24.04
