@@ -13,6 +13,8 @@ typedef struct {
   size_t texts, rasters;
   rmr_sheet sheet;
   rmr_status fail;
+  bool missing_move;
+  size_t row_padding;
 } services;
 
 /* Test text outline: a unit-high box per byte along the baseline. */
@@ -27,7 +29,8 @@ static rmr_status box_text(void* context, const rmr_text_view* text,
   if (!e) return RMR_ERR_OUT_OF_MEMORY;
   rmr_point o = text->origin;
   double w = (double)text->size * text->font_size / 2;
-  e[0] = (rmr_element){.kind = RMR_MOVE, .end = {o.x, o.y}};
+  e[0] = (rmr_element){.kind = s->missing_move ? RMR_LINE : RMR_MOVE,
+                       .end = {o.x, o.y}};
   e[1] = (rmr_element){.kind = RMR_LINE, .end = {o.x + w, o.y}};
   e[2] = (rmr_element){.kind = RMR_LINE, .end = {o.x + w, o.y - 4}};
   e[3] = (rmr_element){.kind = RMR_LINE, .end = {o.x, o.y - 4}};
@@ -48,10 +51,11 @@ static rmr_status gray_raster(void* context, const rmr_plan* plan,
         rmr_plan_draw(plan, 0)->color.alpha == 1);
 
   size_t w = (size_t)sheet->width, h = (size_t)sheet->height;
-  uint8_t* pixels = malloc(w * h * 4);
+  size_t stride = w * 4 + s->row_padding;
+  uint8_t* pixels = malloc(stride * h);
   if (!pixels) return RMR_ERR_OUT_OF_MEMORY;
-  for (size_t i = 0; i < w * h * 4; i++) pixels[i] = (i % 4 == 3) ? 255 : 128;
-  *out = (rmr_bitmap){pixels, w, h, w * 4};
+  for (size_t i = 0; i < stride * h; i++) pixels[i] = (i % 4 == 3) ? 255 : 128;
+  *out = (rmr_bitmap){pixels, w, h, stride};
   return RMR_OK;
 }
 
@@ -319,6 +323,31 @@ static void contract(void) {
                        nullptr, &kept, &error) == RMR_ERR_BACKEND);
   CHECK(error.index == 10);
   s.fail = RMR_OK;
+
+  s.missing_move = true;
+  CHECK(rmr_svg_sheets(plans, &sheet, 1, &provider, 0, nullptr, nullptr,
+                       nullptr, &kept, &error) == RMR_ERR_BACKEND);
+  CHECK(error.index == 10 && kept.pages == (rmr_buffer*)1 && kept.count == 9);
+  s.missing_move = false;
+
+  /* The 20 by 20 RGBA crop needs 1600 bytes before the provider can draw. */
+  limits = rmr_limits_default();
+  limits.maximum_bitmap_bytes = 1599;
+  size_t rasters = s.rasters;
+  CHECK(rmr_svg_sheets(plans, &sheet, 1, &provider, 72, &limits, nullptr,
+                       nullptr, &kept, &error) == RMR_ERR_LIMIT);
+  CHECK(error.index == 11 && s.rasters == rasters);
+  limits.maximum_bitmap_bytes++;
+  OK(rmr_svg_sheets(plans, &sheet, 1, &provider, 72, &limits, nullptr, nullptr,
+                    &pages, nullptr));
+  rmr_svg_pages_free(&pages);
+
+  /* Padding in a valid returned bitmap counts towards the same byte limit. */
+  s.row_padding = 4;
+  CHECK(rmr_svg_sheets(plans, &sheet, 1, &provider, 72, &limits, nullptr,
+                       nullptr, &kept, &error) == RMR_ERR_LIMIT);
+  CHECK(error.index == 11 && kept.pages == (rmr_buffer*)1 && kept.count == 9);
+  s.row_padding = 0;
 
   /* Cancellation before output and between draws. */
   for (size_t after = 0; after < 15; after++) {

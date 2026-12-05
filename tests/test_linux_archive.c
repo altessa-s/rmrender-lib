@@ -34,6 +34,10 @@
 #define DEAD "33333333-3333-3333-3333-333333333333"
 int main(int argc, char** argv) {
   CHECK(argc == 2);
+  archive_page_limit();
+#if RMLINES_VERSION_MAJOR > 1 || RMLINES_VERSION_MINOR >= 2
+  newer_block();
+#endif
   document_progress_cleanup();
   document_progress_sink_failures();
   document_progress_limit_failures();
