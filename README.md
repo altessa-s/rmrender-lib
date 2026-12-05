@@ -559,8 +559,8 @@ geometry and resolution.
 
 ## Validation
 
-With every component enabled, `check` runs 48 suites with the Apple backend
-and 54 with the Cairo backend: geometry, the backend lifecycle, invalid inputs,
+With every component enabled, `check` runs 49 suites with the Apple backend
+and 57 with the Cairo backend: geometry, the backend lifecycle, invalid inputs,
 grain masks, allocation failure injected at each allocation, templates and JSON
 decoding, hostile and incremental PDFs, page selection and rewriting, bitmap,
 PDF, SVG and text output, Unicode layout, page composition, archives, full
