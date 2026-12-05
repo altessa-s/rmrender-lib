@@ -52,8 +52,17 @@ static rmd_bytes strokes(const rm_pen_tool* tools, size_t n, size_t m) {
           (float)(100 + 150.0 * (double)i + (j % 2 ? 20 : 0)));
     drafts[i] = rm_draft_stroke_make(
         tools[i], i % 2 ? RM_COLOR_BLUE : RM_COLOR_BLACK, points + i * m, m);
+    // rmlines-lib refuses pen colours on highlighters and the shader.
+    if (tools[i] == RM_TOOL_SHADER) {
+      drafts[i].color = RM_COLOR_HIGHLIGHT;
+      drafts[i].has_argb = true;
+      drafts[i].argb = 0x80A0A0A0;
+    } else if (rm_pen_tool_is_highlighter(tools[i])) {
+      drafts[i].color = RM_COLOR_YELLOW;
+    }
   }
-  rm_page_draft draft = {.sheet = {1404, 1872, 1404, 1872},
+  rm_page_draft draft = {.author = {0x52, 0x4d, 0x52, 0x01},
+                         .sheet = {1404, 1872, 1404, 1872},
                          .column = rm_draft_column_of(RM_COLUMN_MEDIUM),
                          .strokes = drafts,
                          .stroke_count = n};
