@@ -154,5 +154,29 @@ int main(void) {
   rmr_plan_free(p);
 #endif
 
+  /* Ink far below the first screen of a long Paper Pro page, as Loam tests
+     with content at least 6480 units tall: the whole page grows down to it
+     and the ink is drawn at its place at the bottom. */
+  rm_stroke_point deep[] = {{.x = -100, .y = 7000, .width = 40},
+                            {.x = 100, .y = 7000, .width = 40}};
+  stroke.points = deep;
+  stroke.point_count = 2;
+  OK(rmr_lines_page_plan(&page, 1620, 2160, RMR_EDGE_UNCUT, 0, nullptr, nullptr,
+                         nullptr, nullptr, &p, nullptr));
+  rmr_rect deep_view = rmr_plan_viewport(p);
+  CHECK(deep_view.y == 0 && deep_view.height > 7000 &&
+        deep_view.height < 7100 && deep_view.width == 1620);
+#ifdef RMRENDER_TEST_APPLE
+  OK(rmr_apple_bitmap(p, 0.25, (rmr_color){0}, nullptr, nullptr, nullptr,
+                      &bitmap, nullptr));
+  CHECK(bitmap.width == 405 && bitmap.height > 1750);
+  CHECK(bitmap.pixels[1750 * bitmap.stride + 202 * 4 + 3] == 255);
+  for (size_t y = 0; y < 1700; y++)
+    for (size_t x = 0; x < bitmap.width; x++)
+      CHECK(bitmap.pixels[y * bitmap.stride + x * 4 + 3] == 0);
+  rmr_bitmap_free(&bitmap);
+#endif
+  rmr_plan_free(p);
+
   puts("page growth modes, thresholds, limits and plan integration passed");
 }
