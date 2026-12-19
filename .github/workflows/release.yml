@@ -51,7 +51,7 @@ jobs:
     outputs:
       version: ${{ steps.header.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - id: header
@@ -69,7 +69,7 @@ jobs:
     runs-on: ubuntu-24.04
     container: gcc:15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - run: apt-get update
@@ -88,22 +88,22 @@ jobs:
       # git before the checkout, as in ci.yml: a clone dates files at checkout.
       - run: apt-get update
       - run: apt-get install -y git clang libclang-rt-19-dev cmake ninja-build pkg-config python3 ca-certificates libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev libfontconfig1-dev zlib1g-dev poppler-utils librsvg2-bin libxml2-utils
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           repository: altessa-s/rmlines-lib
           ref: ${{ env.RMLINES_REF }}
           path: .deps/rmlines
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           repository: altessa-s/rmdoc-lib
           ref: ${{ env.RMDOC_REF }}
           path: .deps/rmdoc
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           repository: altessa-s/rmmarks-lib
@@ -144,7 +144,7 @@ jobs:
           mkdir -p dist
           (cd stage && tar czf "../dist/$NAME.tar.gz" "$NAME")
           ls -l dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-x86_64
           path: dist/*
@@ -157,24 +157,24 @@ jobs:
     env:
       NAME: rmrender-${{ needs.verify.outputs.version }}-macos-arm64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       # librsvg for the SVG raster checks; macOS ships xmllint.
       - run: brew install llvm ninja librsvg
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           repository: altessa-s/rmlines-lib
           ref: ${{ env.RMLINES_REF }}
           path: .deps/rmlines
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           repository: altessa-s/rmdoc-lib
           ref: ${{ env.RMDOC_REF }}
           path: .deps/rmdoc
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           repository: altessa-s/rmmarks-lib
@@ -210,7 +210,7 @@ jobs:
           mkdir -p dist
           (cd stage && tar czf "../dist/$NAME.tar.gz" "$NAME")
           ls -l dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos-arm64
           path: dist/*
@@ -226,10 +226,10 @@ jobs:
       run:
         shell: msys2 {0}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2.33.0
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
         with:
           msystem: CLANG64
           update: false
@@ -248,19 +248,19 @@ jobs:
             mingw-w64-clang-x86_64-poppler
             mingw-w64-clang-x86_64-libxml2
             mingw-w64-clang-x86_64-librsvg
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: altessa-s/rmlines-lib
           ref: ${{ env.RMLINES_REF }}
           path: .deps/rmlines
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: altessa-s/rmdoc-lib
           ref: ${{ env.RMDOC_REF }}
           path: .deps/rmdoc
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: altessa-s/rmmarks-lib
@@ -306,7 +306,7 @@ jobs:
           mkdir -p dist
           (cd stage && cmake -E tar cf "../dist/$NAME.zip" --format=zip "$NAME")
           ls -l dist
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-x86_64
           path: dist/*
@@ -319,8 +319,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true

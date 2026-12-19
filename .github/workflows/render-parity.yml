@@ -21,8 +21,8 @@ jobs:
             name: mac
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
       - if: runner.os == 'Linux'
@@ -56,24 +56,24 @@ jobs:
             export CXX=clang++-19
           fi
           python3 scripts/build-render-stack.py --work "$RUNNER_TEMP/render-build" --prefix "$RUNNER_TEMP/render-sdk"
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: pdfium
         with:
           path: .deps/pdfium
           key: pdfium-patched-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-pdfium.py', 'patches/pdfium/*.patch') }}
       - if: steps.pdfium.outputs.cache-hit != 'true'
         run: python3 scripts/build-pdfium.py --work "$RUNNER_TEMP/pdfium-build" --output .deps/pdfium
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: altessa-s/rmlines-lib
           ref: ${{ env.RMLINES_REF }}
           path: .deps/rmlines
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: altessa-s/rmdoc-lib
           ref: ${{ env.RMDOC_REF }}
           path: .deps/rmdoc
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: altessa-s/rmmarks-lib
           ref: ${{ env.RMMARKS_REF }}
@@ -99,7 +99,7 @@ jobs:
           build/test_linux_emoji resources/fonts "artifacts/${{ matrix.name }}.png"
           cp "$RUNNER_TEMP/render-sdk/rmrender-stack.json" artifacts/
           cp .deps/pdfium/rmrender-pdfium.json artifacts/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: render-${{ matrix.name }}
           path: artifacts/
@@ -107,17 +107,17 @@ jobs:
     needs: render
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: render-*
           path: artifacts
       - run: python3 -m pip install Pillow
       - run: python3 scripts/compare-raster.py artifacts/render-mac/mac.png artifacts/render-linux/linux.png --difference artifacts/difference-x4.png
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: render-difference
