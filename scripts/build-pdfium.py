@@ -80,11 +80,13 @@ clone('https://pdfium.googlesource.com/pdfium.git', REVISION, source)
     'custom_deps': {'pdfium/third_party/clang-format/script': None},
     'custom_vars': {'checkout_configuration': 'minimal'},
 }]) + '\n')
-# Remote compilation is unused and its CIPD package is unavailable on ARM64 Linux.
+# Remote compilation is unused and its CIPD package is unavailable on ARM64
+# Linux. chromium/8206 no longer declares the package, so there may be
+# nothing to turn off.
 deps = source / 'DEPS'
 s = deps.read_text()
 needle = "'buildtools/reclient': {\n"
-if needle + "    'condition': 'False',\n" not in s:
+if needle + "    'condition': 'False',\n" not in s and needle in s:
     if s.count(needle) != 1:
         raise SystemExit('unexpected reclient dependency declaration')
     deps.write_text(s.replace(needle, needle + "    'condition': 'False',\n"))
