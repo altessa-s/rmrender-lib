@@ -19,12 +19,12 @@ import subprocess
 import sys
 import urllib.request
 
-REVISION = '43d55e429cf72c21e9a1e60475b50feefa16fda9'
-DEPOT = '816da11f80777dcf8c10bdaa84df18450dcba12a'
-PACKAGING = '4bdb7acd45b39ef6a7fc2a5b4c83f0398e45c9a6'
+REVISION = '9469fd74d12d2ed03cbbf600962d95cb032bf7b9'
+DEPOT = '9c3cbc719d934c8f248ad21103c06abf6997404f'
+PACKAGING = 'eef255536b8752cbf8f71ea48e038a9e6d9e36f7'
 PATCHES = {
     'shared_library.patch': '0fbc6207a5c9da8528914418598a494a3ed358ccb8ee91c8b3f8c1f95ab84057',
-    'public_headers.patch': 'b21cedea243ced82977251000e356240de038712b8cf8721b3dda3d595c6affd',
+    'public_headers.patch': '50dfb2a601087ad923ab843fcaaaceef64f41fcfa2a9c2706bd4354752db46a8',
     'clang_rt.patch': '45a4f7b5796c381bbf4cd74c54d613d63b8644df96ab3fa32ad7d9132b21f151',
     'mac/build.patch': '10293bdd32b9f989e2eaa8eea91647e2121dc6baad814dd524e8ffe2bbdbf5e2',
 }
@@ -102,7 +102,7 @@ for name, digest in PATCHES.items():
     if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
         raise SystemExit(f'{name}: checksum mismatch')
     patch_jobs.append((path, source / 'build' if name in ('clang_rt.patch', 'mac/build.patch') else source))
-patch = Path(__file__).resolve().parent.parent / 'patches/pdfium/8125-actualtext-non-bmp.patch'
+patch = Path(__file__).resolve().parent.parent / 'patches/pdfium/8206-actualtext-non-bmp.patch'
 patch_jobs.append((patch, source))
 # Restore only our exact patches before syncing dependencies; never reset a
 # checkout or discard unrelated edits. This also makes interrupted runs resumable.

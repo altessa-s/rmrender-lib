@@ -26,7 +26,7 @@ cmake --install build --prefix /path/to/sdk
 
 Install RMLines and RMDoc first, or add their targets before this project.
 The optional downloader supports `linux-x64` and `linux-arm64`, pins PDFium
-chromium/8125 and verifies SHA-256. It requires Python 3.12+ and is never run by
+chromium/8206 and verifies SHA-256. It requires Python 3.12+ and is never run by
 CMake. Consumer-provided PDFium SDKs are supported through `PDFium_ROOT`.
 Dependencies are not bundled or installed by RMRender; distribute the appropriate
 runtime libraries and their license notices, including PDFium's LICENSE/licenses.
