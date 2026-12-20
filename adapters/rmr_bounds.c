@@ -71,15 +71,15 @@ rmr_status rmr_lines_content_bounds_with_text(const rm_page* page, double w,
     points += s->point_count;
     /* Erasers, including their coordinates, never participate in bounds. */
     if (rmr_path_eraser(s->tool) || s->tool == RM_TOOL_ERASER_AREA) continue;
+    bool hidden = rmr_hidden_ink(s);
     for (size_t k = 0; k < s->point_count; k++) {
       rm_stroke_point p = s->points[k];
-      if (!isfinite(p.x) || !isfinite(p.y) || !isfinite(p.width) ||
-          p.width < 0 || fabs(p.x) > l.maximum_coordinate ||
-          fabs(p.y) > l.maximum_coordinate)
+      if (!rmr_valid_point(p, l.maximum_coordinate))
         return fail(e, RMR_ERR_INVALID_ARGUMENT, i, "invalid bounds point");
       double width = rmr_line_width(rmr_drawn_width(s->tool, p));
       if (width > l.maximum_width)
         return fail(e, RMR_ERR_LIMIT, i, "bounds width limit");
+      if (hidden) continue;
       double x = (double)p.x + w / 2, y = h - (double)p.y;
       leftmost = fmin(leftmost, x);
       rightmost = fmax(rightmost, x);

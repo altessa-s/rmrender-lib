@@ -24,14 +24,8 @@ static bool highlighter(rm_pen_tool t) {
   return t == RM_TOOL_HIGHLIGHTER_1 || t == RM_TOOL_HIGHLIGHTER_2;
 }
 
-/* Line cap for s: round for non-highlighters, butt for a highlighter stroke
- * that moves, square for one collapsed to a single point. */
 static rmr_cap ending(const rm_stroke* s) {
-  if (!highlighter(s->tool)) return RMR_CAP_ROUND;
-  for (size_t i = 1; i < s->point_count; i++)
-    if (s->points[i].x != s->points[0].x || s->points[i].y != s->points[0].y)
-      return RMR_CAP_BUTT;
-  return RMR_CAP_SQUARE;
+  return highlighter(s->tool) ? RMR_CAP_BUTT : RMR_CAP_ROUND;
 }
 
 /* The grain family a tool is rendered with. */
@@ -270,11 +264,11 @@ static bool intersects(rmr_rect a, rmr_rect b) {
          a.y <= b.y + b.height && b.y <= a.y + a.height;
 }
 
-/* True if a and b are both multi-point shader strokes from the same source
+/* True if a and b are both shader strokes from the same source
  * (author/counter), so they belong in the same compositing group. */
 static bool same_source(const rm_stroke* a, const rm_stroke* b) {
-  return a->tool == RM_TOOL_SHADER && a->has_source_id && a->point_count > 1 &&
-         b->tool == RM_TOOL_SHADER && b->has_source_id && b->point_count > 1 &&
+  return a->tool == RM_TOOL_SHADER && a->has_source_id &&
+         b->tool == RM_TOOL_SHADER && b->has_source_id &&
          a->source_id.author == b->source_id.author &&
          a->source_id.counter == b->source_id.counter;
 }
@@ -341,6 +335,27 @@ rmr_status rmr_lines_plan_with_raster(const rm_stroke* strokes, size_t count,
     rmr_stroke_style style;
     status = rmr_lines_style(s, &style, e);
     if (status != RMR_OK) break;
+    if (!style.eraser) {
+      for (size_t j = 0; j < s->point_count; j++) {
+        rm_stroke_point p = s->points[j];
+        if (!rmr_valid_point(p, l.maximum_coordinate)) {
+          status =
+              error(e, RMR_ERR_INVALID_ARGUMENT, i, "invalid stroke point");
+          break;
+        }
+      }
+      if (status != RMR_OK) break;
+      if (rmr_hidden_ink(s)) {
+        // Keep empty same-source fragments inside the open opacity group.
+        if (i && draws[i - 1].group && same_source(&strokes[i - 1], s)) {
+          draws[i].group = draws[i - 1].group;
+          draws[i].group_alpha = draws[i - 1].group_alpha;
+          draws[i].group_blend = RMR_BLEND_DARKEN;
+          draws[i].color.alpha = 1;
+        }
+        continue;
+      }
+    }
     if (style.eraser && (s->tool == RM_TOOL_ERASER_AREA || !s->point_count ||
                          (s->tool == RM_TOOL_ERASER && s->point_count == 1)))
       continue;
@@ -394,7 +409,8 @@ rmr_status rmr_lines_plan_with_raster(const rm_stroke* strokes, size_t count,
     reaches[i] = stroke_reach(s, style.cap);
 
     if (s->tool == RM_TOOL_SHADER && s->has_source_id && s->point_count > 1) {
-      bool continues = i && same_source(&strokes[i - 1], s);
+      bool continues =
+          i && draws[i - 1].group && same_source(&strokes[i - 1], s);
       draws[i].group = continues ? draws[i - 1].group : (uint64_t)i + 1;
       draws[i].group_alpha =
           continues ? draws[i - 1].group_alpha : style.color.alpha;
