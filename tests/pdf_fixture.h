@@ -37,7 +37,7 @@ static void stream(fixture* f, unsigned id, const char* body) {
       strlen(body), body);
 }
 
-static fixture source(bool certified) {
+static inline fixture source(bool certified) {
   fixture f = {0};
   add(&f, "%%PDF-1.7\n");
 

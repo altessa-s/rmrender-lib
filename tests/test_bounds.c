@@ -24,51 +24,69 @@ int main(void) {
   rm_page page = {0};
   equal(bounds(&page, RMR_EDGE_RIBBON, 0), -50, 0, 100, 200);
 
-  rm_stroke_point point = {.x = 0, .y = 240, .width = 40};
+  rm_stroke_point points[] = {{.y = 240, .width = 40}, {.y = 240, .width = 40}};
   rm_stroke stroke = {
-      .tool = RM_TOOL_FINELINER_2, .points = &point, .point_count = 1};
+      .tool = RM_TOOL_FINELINER_2, .points = points, .point_count = 1};
   page.strokes = &stroke;
   page.stroke_count = 1;
+  equal(bounds(&page, RMR_EDGE_UNCUT, 0), -50, 0, 100, 200);
+  stroke.point_count = 2;
+  equal(bounds(&page, RMR_EDGE_UNCUT, 0), -50, 0, 100, 200);
+  for (int i = 0; i < 2; i++) {
+    rm_stroke_point bad = i ? (rm_stroke_point){.width = -1}
+                            : (rm_stroke_point){.x = INFINITY, .y = INFINITY};
+    rm_stroke_point pair[] = {bad, bad};
+    stroke.points = pair;
+    rmr_rect box;
+    CHECK(rmr_lines_content_bounds(&page, 100, 200, RMR_EDGE_UNCUT, 0, nullptr,
+                                   &box, nullptr) == RMR_ERR_INVALID_ARGUMENT);
+    rmr_plan* plan = nullptr;
+    CHECK(rmr_lines_plan(&stroke, 1, (rmr_rect){0, 0, 100, 200}, nullptr, &plan,
+                         nullptr) == RMR_ERR_INVALID_ARGUMENT);
+  }
+  stroke.points = points;
+  points[1].x = -.01f;
   equal(bounds(&page, RMR_EDGE_RIBBON, 0), -50, 0, 100, 200);
   equal(bounds(&page, RMR_EDGE_UNCUT, 0), -50, 0, 100, 292);
 
-  point.y = 247;
+  points[1].y = 100;
+  points[0].y = 247;
   equal(bounds(&page, RMR_EDGE_RIBBON, 0), -50, 0, 100, 200);
 
-  point.y = 248;
+  points[0].y = 248;
   equal(bounds(&page, RMR_EDGE_RIBBON, 0), -50, 0, 100, 300);
 
-  point.x = 80;
-  point.y = 100;
+  points[0].x = 80;
+  points[0].y = 100;
   equal(bounds(&page, RMR_EDGE_RIBBON, 0), -100, 0, 200, 200);
 
-  point.x = 2000;
+  points[0].x = 2000;
   equal(bounds(&page, RMR_EDGE_UNCUT, 0), -100, 0, 200, 200);
 
-  point.x = 50;
-  point.y = 200;
+  points[0].x = 50;
+  points[0].y = 200;
   equal(bounds(&page, RMR_EDGE_RIBBON, 0), -50, 0, 100, 200);
   equal(bounds(&page, RMR_EDGE_UNCUT, 0), -50, 0, 105, 205);
 
-  point.x = 80;
-  point.y = 240;
+  points[0].x = 80;
+  points[0].y = 240;
   equal(bounds(&page, RMR_EDGE_CENTRELINE, 20), -50, 0, 150, 260);
 
-  point.x = 0;
-  point.y = -10;
+  points[0].x = 0;
+  points[0].y = -10;
   equal(bounds(&page, RMR_EDGE_RIBBON, 0), -50, -15, 100, 215);
 
   stroke.tool = RM_TOOL_ERASER;
-  point.x = 10000;
-  point.y = 10000;
+  points[0].x = 10000;
+  points[0].y = 10000;
   equal(bounds(&page, RMR_EDGE_RIBBON, 0), -50, 0, 100, 200);
 
   stroke.tool = RM_TOOL_ERASER_AREA;
   equal(bounds(&page, RMR_EDGE_UNCUT, 0), -50, 0, 100, 200);
 
   stroke.tool = (rm_pen_tool)22;
-  point.x = 120;
-  point.y = 20;
+  points[0].x = 120;
+  points[0].y = 20;
   equal(bounds(&page, RMR_EDGE_CENTRELINE, 0), -50, 0, 100, 200);
 
   page.stroke_count = 0;
@@ -109,8 +127,8 @@ int main(void) {
   page.image_count = 0;
   page.stroke_count = 1;
   stroke.tool = RM_TOOL_FINELINER_2;
-  point.x = 0;
-  point.y = 300;
+  points[0].x = 0;
+  points[0].y = 300;
   rmr_plan* p = nullptr;
   OK(rmr_lines_page_plan(&page, 100, 200, RMR_EDGE_UNCUT, 0, nullptr, nullptr,
                          nullptr, nullptr, &p, nullptr));
@@ -122,7 +140,7 @@ int main(void) {
                                  &out, nullptr) == RMR_ERR_UNSUPPORTED);
 
   stroke.has_anchor = false;
-  point.x = NAN;
+  points[0].x = NAN;
   CHECK(rmr_lines_content_bounds(&page, 100, 200, RMR_EDGE_RIBBON, 0, nullptr,
                                  &out, nullptr) == RMR_ERR_INVALID_ARGUMENT);
 

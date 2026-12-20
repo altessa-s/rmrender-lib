@@ -936,6 +936,20 @@ static void rotations(void) {
           .has_source = true,
           .source_visible = true};
 
+      // Keep the full media sheet. Locate its visible rectangle in
+      // top-left coordinates after each clockwise quarter turn.
+      if (crop) {
+        const rmr_rect visible[] = {{20, 50, 140, 220},
+                                    {30, 20, 220, 140},
+                                    {40, 30, 140, 220},
+                                    {50, 40, 220, 140}};
+        page.source_rect = visible[rotation / 90];
+      }
+      rmr_point size;
+      OK(rmr_linux_pdf_source_size(source_pdf, 0, &size, &error));
+      CHECK(size.x == page.source_rect.width &&
+            size.y == page.source_rect.height);
+
       rmr_buffer pdf = {0};
       rmr_pdf_report report = {0};
       OK(rmr_linux_pdf_overlay(source_pdf, &page, 1, nullptr, nullptr, nullptr,

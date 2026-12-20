@@ -184,6 +184,30 @@ int main(void) {
 #endif
   rmr_plan_free(p);
 
+  // A skipped fragment cannot supply the next fragment's group opacity.
+  rm_stroke_point stationary[] = {horizontal[0], horizontal[0], horizontal[0]};
+  fragments[0].points = stationary;
+  fragments[0].point_count = 3;
+  p = plan_for(fragments, 2);
+  CHECK(!rmr_plan_draw(p, 0)->path.count && rmr_plan_draw(p, 1)->group &&
+        rmr_plan_draw(p, 1)->group_alpha == .25098);
+  rmr_plan_free(p);
+
+  rm_stroke gap[] = {shader, fragments[0], shader};
+  for (size_t n = 1; n <= 3; n++) {
+    gap[1].point_count = n;
+    p = plan_for(gap, 3);
+    CHECK(!rmr_plan_draw(p, 1)->path.count &&
+          rmr_plan_draw(p, 0)->group == rmr_plan_draw(p, 2)->group);
+#ifdef RMRENDER_TEST_APPLE
+    b = render(p, (rmr_color){0});
+    CHECK(alpha(b, 32, 20) >= 63 && alpha(b, 32, 20) <= 65);
+    rmr_bitmap_free(&b);
+    CHECK(pdf_alpha(p) >= 63 && pdf_alpha(p) <= 65);
+#endif
+    rmr_plan_free(p);
+  }
+  fragments[0] = shader;
   fragments[1].source_id.counter = 43;
   p = plan_for(fragments, 2);
   CHECK(rmr_plan_draw(p, 0)->group != rmr_plan_draw(p, 1)->group);
