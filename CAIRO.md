@@ -1,13 +1,13 @@
 # Shared Cairo backend
 
-The Cairo/Pango/FreeType/PDFium backend can now be selected on both macOS and
-Linux with `-DRMRENDER_BUILD_CAIRO=ON`. CoreGraphics/CoreText remains available
-independently with `RMRENDER_BUILD_APPLE`. The Swift package is unchanged.
+The Cairo/Pango/FreeType/PDFium backend is selected on Linux, macOS and Windows
+with `-DRMRENDER_BUILD_CAIRO=ON`. CoreGraphics/CoreText is selected independently
+with `RMRENDER_BUILD_APPLE`.
 
 CMake targets `RMRender::cairo`, `cairo_text`, `cairo_document` and `cairo_marks`
-are aliases of the existing `linux` targets, including in an installed SDK.
-Public headers and C symbols retain their `linux` names for source/ABI
-compatibility. `RMRENDER_BUILD_LINUX` remains an equivalent legacy option.
+are aliases of the `linux` targets, including in an installed SDK. Public headers
+and C symbols keep their `linux` names. `RMRENDER_BUILD_LINUX` is an equivalent
+legacy option.
 
 On macOS install Cairo, Pango, Fontconfig, HarfBuzz and GdkPixbuf with pkg-config
 metadata. Use `scripts/fetch-pdfium.py --platform mac-arm64 --output /path/to/pdfium`
@@ -23,7 +23,7 @@ RMLines/RMDoc/RMMarks adapters. Both backends can also be linked into one build.
 Font selection always uses the bundled fonts and the FreeType Pango font map,
 even on macOS. Linux keeps fonts in anonymous memfd files. macOS uses private
 mode-0600 temporary files, retained until Fontconfig shuts down and then removed.
-Font creation failures clean up partially loaded resources as well. Where
+Font creation failures clean up partially loaded resources. Where
 Fontconfig finds no default `fonts.conf`, `FONTCONFIG_FILE` is pointed at an
 empty configuration (see [LINUX.md](LINUX.md) and the Windows notes in the
 README) so that Pango's load of that unused default prints no error.
@@ -43,10 +43,9 @@ must use the same GLib; mixing Homebrew and private GLib copies is unsupported.
 The software stack disables optional native Cairo backends and Pixman SIMD,
 and compiles with `-ffp-contract=off`. PDFium bitmap rendering explicitly uses
 `FPDF_NO_NATIVETEXT`: otherwise macOS uses a different text rasterizer even for
-identical PDFs with embedded fonts. Removing that native path eliminated the
-previous 1708-pixel discrepancy in the 640 × 500 emoji/mixed-text contact sheet.
-The pinned ARM64 macOS/Linux comparison is now exactly equal: **0 / 320000**
-different RGBA pixels. This is a measured fixture result, not a guarantee for
+identical PDFs with embedded fonts. The pinned ARM64 macOS/Linux comparison of the
+640 × 500 emoji/mixed-text contact sheet is exactly equal: 0 of 320000 RGBA pixels
+differ. This is a measured fixture result, not a guarantee for
 all PDFs, system font substitutions, image codecs or native CoreGraphics.
 
 Run `test_linux_emoji resources/fonts contact.png` in each build, then
@@ -55,7 +54,7 @@ The Pillow comparator checks decoded RGBA values, fails on any difference,
 and displays alpha differences too, with a fixed ×4 gain. The `Pinned renderer`
 workflow builds the stack and patched PDFium on both platforms, runs strict
 sanitizer tests, uploads manifests/images, and applies this exact-pixel gate.
-The regular CI additionally retains coverage with distribution/stock SDKs.
+The regular CI also runs with distribution and stock SDKs.
 
 ## Fresh PDF with interactive objects
 
