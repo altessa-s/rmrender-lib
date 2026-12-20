@@ -8,6 +8,8 @@
 #include <CoreText/CoreText.h>
 #include <rmrender/apple.h>
 
+/* The box that bounds the visible page: the crop box, or the media box when
+ * the two do not intersect. */
 static inline CGPDFBox rmr_visible_box_type(CGPDFPageRef page) {
   CGRect crop = CGRectIntersection(CGPDFPageGetBoxRect(page, kCGPDFMediaBox),
                                    CGPDFPageGetBoxRect(page, kCGPDFCropBox));

@@ -194,6 +194,7 @@ int main(void) {
   rmr_plan_free(p);
 
   rm_stroke gap[] = {shader, fragments[0], shader};
+
   for (size_t n = 1; n <= 3; n++) {
     gap[1].point_count = n;
     p = plan_for(gap, 3);
@@ -243,7 +244,9 @@ int main(void) {
   rm_stroke crowded[20];
   rm_stroke_point far[] = {{.x = 1000, .y = 0, .width = 4},
                            {.x = 1000, .y = 40, .width = 4}};
+
   for (size_t i = 0; i < 10; i++) crowded[i] = ink;
+
   for (size_t i = 10; i < 20; i++) {
     crowded[i] = eraser;
     crowded[i].points = far;

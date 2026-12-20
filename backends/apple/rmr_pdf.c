@@ -98,6 +98,7 @@ size_t rmr_apple_pdf_source_count(const rmr_apple_pdf_source* s) {
   return s ? CGPDFDocumentGetNumberOfPages(s->document) : 0;
 }
 
+/* The visible page rectangle in PDF user space, clipped to the media box. */
 static CGRect visible_box(CGPDFPageRef page) {
   return CGRectIntersection(
       CGPDFPageGetBoxRect(page, kCGPDFMediaBox),
@@ -111,6 +112,7 @@ rmr_status rmr_apple_pdf_source_size(const rmr_apple_pdf_source* s, size_t page,
 
   CGPDFPageRef p = CGPDFDocumentGetPage(s->document, page + 1);
   CGRect r = visible_box(p);
+
   if (!isfinite(r.size.width) || !isfinite(r.size.height) ||
       r.size.width <= 0 || r.size.height <= 0)
     return fail(e, RMR_ERR_BACKEND, "invalid source visible box");
@@ -330,14 +332,18 @@ static size_t explicit_destination(const rmr_apple_pdf_source* s,
                                    size_t* work, size_t maximum,
                                    CGPoint* point) {
   CGPDFArrayRef array = destination_array(s, object, work, maximum, 0);
+
   if (!array || CGPDFArrayGetCount(array) < 1) return SIZE_MAX;
 
   CGPDFDictionaryRef target = nullptr;
+
   if (!CGPDFArrayGetDictionary(array, 0, &target)) return SIZE_MAX;
 
   for (size_t i = 0; i < count; i++) {
     if (*work >= maximum) return SIZE_MAX;
+
     (*work)++;
+
     if (pages[i].has_source &&
         CGPDFPageGetDictionary(CGPDFDocumentGetPage(
             s->document, pages[i].source_page + 1)) == target) {
@@ -351,11 +357,15 @@ static size_t explicit_destination(const rmr_apple_pdf_source* s,
       if (CGPDFArrayGetName(array, 1, &mode)) {
         if (!strcmp(mode, "XYZ") || !strcmp(mode, "FitV") ||
             !strcmp(mode, "FitBV") || !strcmp(mode, "FitR"))
+
           if (CGPDFArrayGetNumber(array, 2, &value) && isfinite(value))
             position.x = value;
+
         size_t at = !strcmp(mode, "XYZ") ? 3 : !strcmp(mode, "FitR") ? 5 : 2;
+
         if (!strcmp(mode, "XYZ") || !strcmp(mode, "FitH") ||
             !strcmp(mode, "FitBH") || !strcmp(mode, "FitR"))
+
           if (CGPDFArrayGetNumber(array, at, &value) && isfinite(value))
             position.y = value;
       }
@@ -682,26 +692,32 @@ rmr_status rmr_apple_pdf_overlay_marks(
     rmr_error* e) {
   if (!pages || !count || (!out && !output))
     return fail(e, RMR_ERR_INVALID_ARGUMENT, "missing PDF output pages");
+
   /* Grain masks go straight onto the page either way. */
   rmr_pdf_options checked;
+
   if (!rmr_pdf_options_read(options, &checked))
     return fail(e, RMR_ERR_INVALID_ARGUMENT, "invalid PDF options");
 
   rmr_limits l = given ? *given : rmr_limits_default();
+
   if (count > l.maximum_draws || count > INT64_MAX)
     return fail(e, RMR_ERR_LIMIT, "PDF page count limit");
 
   for (size_t i = 0; i < count; i++) {
     const rmr_pdf_page* p = &pages[i];
     rmr_transform t = p->sheet.transform;
+
     if ((!marks && !p->marks) || !isfinite(p->sheet.width) ||
         !isfinite(p->sheet.height) || p->sheet.width <= 0 ||
         p->sheet.height <= 0 || p->sheet.width > 10000000 ||
         p->sheet.height > 10000000 || !isfinite(t.a) || t.a <= 0 || t.b != 0 ||
         t.c != 0 || t.d != -t.a || !isfinite(t.tx) || !isfinite(t.ty))
       return fail(e, RMR_ERR_INVALID_ARGUMENT, "invalid output PDF sheet");
+
     if (p->has_source) {
       rmr_rect r = p->source_rect;
+
       if (!source || p->source_page >= rmr_apple_pdf_source_count(source) ||
           !isfinite(r.x) || !isfinite(r.y) || !isfinite(r.width) ||
           !isfinite(r.height) || r.width <= 0 || r.height <= 0 ||
@@ -716,18 +732,23 @@ rmr_status rmr_apple_pdf_overlay_marks(
 
   local_destinations targets = {.maximum = l.maximum_plan_bytes /
                                            sizeof(local_destination)};
+
   if (targets.maximum > l.maximum_elements)
     targets.maximum = l.maximum_elements;
+
   size_t work = 0;
+
   for (size_t i = 0; source && i < count; i++)
     if (pages[i].has_source && pages[i].source_visible) {
       if (cancel && cancel(context)) {
         free(targets.items);
         return fail(e, RMR_ERR_CANCELLED, "PDF collection cancelled");
       }
+
       rmr_pdf_report ignored = {0};
       rmr_status collected = links(nullptr, source, pages, count, i, &work,
                                    l.maximum_elements, &ignored, &targets);
+
       if (collected != RMR_OK) {
         free(targets.items);
         return fail(e, collected, "PDF destination collection failed");
@@ -736,9 +757,11 @@ rmr_status rmr_apple_pdf_overlay_marks(
 
   /* The outline is checked before anything is written, as on Cairo. */
   bool usable = false;
+
   if (source) {
     rmr_status shape =
         outline_shape(source->document, l.maximum_elements, &usable);
+
     if (shape != RMR_OK) {
       free(targets.items);
       return fail(e, shape,
@@ -750,12 +773,14 @@ rmr_status rmr_apple_pdf_overlay_marks(
   if (targets.count > 1)
     qsort(targets.items, targets.count, sizeof *targets.items,
           destination_order);
+
   size_t next_target = 0;
   /* Pages whose marks the writer can serialize get them from it, merged into
    * CoreGraphics' output once it is closed; CoreGraphics draws the rest. */
   rmr_apple_writer* writer = nullptr;
   rmr_status created =
       rmr_apple_writer_create(&l, checked.decimals, true, &writer);
+
   if (created != RMR_OK) {
     free(targets.items);
     /* A limit below the file header is the limit, as on Cairo. */
@@ -763,9 +788,11 @@ rmr_status rmr_apple_pdf_overlay_marks(
                 created == RMR_ERR_LIMIT ? "PDF output byte limit"
                                          : "PDF sink allocation failed");
   }
+
   sink drawn = {.limit = l.maximum_pdf_bytes};
   CGDataConsumerCallbacks callbacks = {put, nullptr};
   CGDataConsumerRef consumer = CGDataConsumerCreate(&drawn, &callbacks);
+
   if (!consumer) {
     rmr_apple_writer_free(writer);
     free(targets.items);
@@ -774,15 +801,18 @@ rmr_status rmr_apple_pdf_overlay_marks(
 
   CGContextRef cg = CGPDFContextCreate(consumer, nullptr, nullptr);
   CGDataConsumerRelease(consumer);
+
   if (!cg) {
     rmr_apple_writer_free(writer);
     free(targets.items);
     free(drawn.bytes.bytes);
     return fail(e, RMR_ERR_BACKEND, "PDF context unavailable");
   }
+
   /* The writer's pages go to output as they are deflated, under the header
    * CoreGraphics has just written; its own output is merged after them. */
   rmr_output_guard guard = {0}; /* output, closed once the export fails */
+
   if (output) {
     rmr_output_guard_init(&guard, output);
     rmr_apple_writer_output(writer, &guard.output, drawn.bytes.bytes,
@@ -794,6 +824,7 @@ rmr_status rmr_apple_pdf_overlay_marks(
   bool written = false;  /* set once writing the output has failed */
   rmr_progress* progress = marks ? marks->progress : nullptr;
   rmr_pdf_report result = {0};
+
   for (size_t i = 0; i < count; i++) {
     if (cancel && cancel(context)) {
       status = RMR_ERR_CANCELLED;
@@ -808,6 +839,7 @@ rmr_status rmr_apple_pdf_overlay_marks(
                    p->source_rect.height),
         CGAffineTransformMake(placement.a, placement.b, placement.c,
                               placement.d, placement.tx, placement.ty));
+
     if (CGRectIsEmpty(art)) art = box;
 
     CFDataRef data =
@@ -815,14 +847,17 @@ rmr_status rmr_apple_pdf_overlay_marks(
     CFDataRef art_data =
         CFDataCreate(kCFAllocatorDefault, (const UInt8*)&art, sizeof art);
     CGRect crop = box;
+
     if (source && p->has_source && p->source_visible) {
       CGPDFPageRef original =
           CGPDFDocumentGetPage(source->document, p->source_page + 1);
       CGRect original_crop = visible_box(original);
+
       if (!CGRectEqualToRect(original_crop,
                              CGPDFPageGetBoxRect(original, kCGPDFMediaBox)))
         crop = CGRectApplyAffineTransform(original_crop, transform(source, p));
     }
+
     CFDataRef crop_data =
         CFDataCreate(kCFAllocatorDefault, (const UInt8*)&crop, sizeof crop);
 
@@ -839,6 +874,7 @@ rmr_status rmr_apple_pdf_overlay_marks(
     if (data) CFRelease(data);
     if (art_data) CFRelease(art_data);
     if (crop_data) CFRelease(crop_data);
+
     if (!info) {
       status = RMR_ERR_OUT_OF_MEMORY;
       break;
@@ -847,6 +883,7 @@ rmr_status rmr_apple_pdf_overlay_marks(
     CGPDFContextBeginPage(cg, info);
     CFRelease(info);
     CFStringRef name = destination_name(i);
+
     if (!name)
       status = RMR_ERR_OUT_OF_MEMORY;
     else {
@@ -859,6 +896,7 @@ rmr_status rmr_apple_pdf_overlay_marks(
            targets.items[next_target].page == i) {
       local_destination item = targets.items[next_target++];
       CFStringRef target_name = local_name(item.origin, item.annotation);
+
       if (!target_name)
         status = RMR_ERR_OUT_OF_MEMORY;
       else {
@@ -878,33 +916,41 @@ rmr_status rmr_apple_pdf_overlay_marks(
     }
 
     const rmr_plan* plan = nullptr;
+
     if (status == RMR_OK) {
       status = rmr_pdf_marks_acquire(marks, pages, i, &plan, e);
       reported = status != RMR_OK;
     }
+
     if (status == RMR_OK) {
       /* CoreGraphics draws what only it can, up to the last such draw; the
        * writer draws the rest after it, and the page's template up to the
        * first such draw before it. */
       size_t split = rmr_apple_writer_split(plan), all = rmr_plan_count(plan);
       size_t lead = split ? rmr_apple_writer_lead(plan) : 0;
+
       if (split || !all)
         status = rmr_apple_draw_context_range(cg, plan, lead, split, &p->sheet,
                                               &l, rmr_apple_writer_mask, writer,
                                               cancel, context, e);
+
       if (status == RMR_OK && (lead || split < all))
         status = rmr_apple_writer_page(writer, i, plan, lead, split, &p->sheet,
                                        cancel, context, e);
+
       reported = status != RMR_OK;
       rmr_pdf_marks_release(marks, i);
     }
+
     if (status == RMR_OK) {
       status = rmr_apple_writer_flush(writer, false);
       written = status != RMR_OK;
     }
 
     CGPDFContextEndPage(cg);
+
     if (status != RMR_OK || drawn.status != RMR_OK) break;
+
     /* Skip the watermark lock when there is no callback. */
     if (progress && progress->fn)
       rmr_progress_advance_to(progress,
@@ -917,9 +963,11 @@ rmr_status rmr_apple_pdf_overlay_marks(
    * closed, as the export fails either way. A cancellation stops at once. */
   if (status != RMR_OK || drawn.status != RMR_OK)
     rmr_progress_silence(progress);
+
   if (status != RMR_OK && status != RMR_ERR_CANCELLED && !written) {
     guard.closed = true;
     rmr_status first = rmr_apple_writer_flush(writer, true);
+
     if (first != RMR_OK) {
       status = first;
       written = true;
@@ -930,14 +978,17 @@ rmr_status rmr_apple_pdf_overlay_marks(
   if (status == RMR_OK && drawn.status == RMR_OK) {
     status = rmr_apple_writer_flush(writer, true);
     written = status != RMR_OK;
+
     if (status == RMR_OK) rmr_progress_advance_to(progress, count);
   }
 
   if (status == RMR_OK && source && usable) {
     CFDictionaryRef old = CGPDFDocumentGetOutline(source->document);
+
     if (old) {
       CFMutableArrayRef children =
           CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+
       if (!children)
         status = RMR_ERR_OUT_OF_MEMORY;
       else {
@@ -945,22 +996,27 @@ rmr_status rmr_apple_pdf_overlay_marks(
         status = outline_children(
             source, CFDictionaryGetValue(old, kCGPDFOutlineChildren), children,
             pages, count, &work, l.maximum_elements, &entries, 0);
+
         /* Past the outline's own bounds rather than the work limit. */
         if (status == RMR_ERR_LIMIT &&
             (entries > OUTLINE_ENTRIES || work < l.maximum_elements)) {
           fail(e, status, "PDF outline limit");
           reported = true;
         }
+
         const void *keys[] = {kCGPDFOutlineChildren}, *values[] = {children};
         CFDictionaryRef root = CFDictionaryCreate(
             kCFAllocatorDefault, keys, values, 1,
             &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+
         if (!root)
           status = RMR_ERR_OUT_OF_MEMORY;
         else {
           if (status == RMR_OK) CGPDFContextSetOutline(cg, root);
+
           CFRelease(root);
         }
+
         CFRelease(children);
       }
     }
@@ -974,6 +1030,7 @@ rmr_status rmr_apple_pdf_overlay_marks(
     status = drawn.status;
     written = true;
   }
+
   if (status == RMR_OK && rmr_apple_writer_pages(writer)) {
     rmr_buffer merged = {0};
     status = rmr_apple_writer_merge(writer, drawn.bytes.bytes, drawn.bytes.size,
@@ -986,17 +1043,20 @@ rmr_status rmr_apple_pdf_overlay_marks(
     status = guard.output.write(&guard, drawn.bytes.bytes, drawn.bytes.size);
     written = status != RMR_OK;
   }
+
   /* A failure writing the file is named as on Cairo: the caller's output
    * refusing it, else the document's own report of its cause, else
    * CoreGraphics' share passing maximum_pdf_bytes. */
   char cause[sizeof e->message] = "PDF overlay failed";
   const char* document = rmr_apple_writer_failure(writer);
+
   if (written)
     snprintf(cause, sizeof cause, "%s",
              output && guard.status != RMR_OK ? "PDF output write failed"
              : document                       ? document
              : status == RMR_ERR_LIMIT        ? "PDF output byte limit"
                                               : "PDF overlay failed");
+
   rmr_apple_writer_free(writer);
 
   if (status != RMR_OK) {
@@ -1007,8 +1067,11 @@ rmr_status rmr_apple_pdf_overlay_marks(
   if (output)
     free(drawn.bytes.bytes);
   else
+
     *out = drawn.bytes;
+
   if (report) *report = result;
+
   return RMR_OK;
 }
 

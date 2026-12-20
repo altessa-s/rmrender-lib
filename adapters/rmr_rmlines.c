@@ -282,6 +282,7 @@ rmr_status rmr_lines_plan_with_raster(const rm_stroke* strokes, size_t count,
                                       const rmr_limits* given, rmr_plan** out,
                                       rmr_error* e) {
   rmr_limits l = given ? *given : rmr_limits_default();
+
   if (!out || (!strokes && count))
     return error(e, RMR_ERR_INVALID_ARGUMENT, 0, "invalid strokes");
 
@@ -294,17 +295,22 @@ rmr_status rmr_lines_plan_with_raster(const rm_stroke* strokes, size_t count,
   /* Preflight every unsupported feature before allocating or producing a plan.
    */
   size_t total_points = 0;
+
   for (size_t i = 0; i < count; i++) {
     const rm_stroke* s = &strokes[i];
+
     if (s->point_count > l.maximum_points - total_points)
       return error(e, RMR_ERR_LIMIT, i, "point count limit");
+
     total_points += s->point_count;
+
     if (raster && grain(s->tool) != RMR_GRAIN_SOLID) {
       if (raster->abi_version != RMR_UNIT_RASTER_ABI ||
           raster->struct_size < sizeof *raster || !raster->render)
         return error(e, RMR_ERR_INVALID_ARGUMENT, i,
                      "invalid unit rasterizer ABI");
     }
+
     if (s->has_anchor)
       return error(e, RMR_ERR_UNSUPPORTED, i, "text anchors await placement");
   }
@@ -317,6 +323,7 @@ rmr_status rmr_lines_plan_with_raster(const rm_stroke* strokes, size_t count,
   erase_record* erasers = calloc(count, sizeof *erasers);
   rmr_rect* reaches = calloc(count, sizeof *reaches);
   rmr_path_view* cuts = nullptr;
+
   if (!draws || !paths || !masks || !erasers || !reaches) {
     free(erasers);
     free(reaches);
@@ -330,21 +337,27 @@ rmr_status rmr_lines_plan_with_raster(const rm_stroke* strokes, size_t count,
   size_t used_bytes = count * (sizeof *draws + sizeof *paths + sizeof *masks +
                                sizeof *erasers + sizeof *reaches),
          used_elements = 0;
+
   for (size_t i = 0; i < count; i++) {
     const rm_stroke* s = &strokes[i];
     rmr_stroke_style style;
     status = rmr_lines_style(s, &style, e);
+
     if (status != RMR_OK) break;
+
     if (!style.eraser) {
       for (size_t j = 0; j < s->point_count; j++) {
         rm_stroke_point p = s->points[j];
+
         if (!rmr_valid_point(p, l.maximum_coordinate)) {
           status =
               error(e, RMR_ERR_INVALID_ARGUMENT, i, "invalid stroke point");
           break;
         }
       }
+
       if (status != RMR_OK) break;
+
       if (rmr_hidden_ink(s)) {
         // Keep empty same-source fragments inside the open opacity group.
         if (i && draws[i - 1].group && same_source(&strokes[i - 1], s)) {
@@ -353,9 +366,11 @@ rmr_status rmr_lines_plan_with_raster(const rm_stroke* strokes, size_t count,
           draws[i].group_blend = RMR_BLEND_DARKEN;
           draws[i].color.alpha = 1;
         }
+
         continue;
       }
     }
+
     if (style.eraser && (s->tool == RM_TOOL_ERASER_AREA || !s->point_count ||
                          (s->tool == RM_TOOL_ERASER && s->point_count == 1)))
       continue;
@@ -367,12 +382,16 @@ rmr_status rmr_lines_plan_with_raster(const rm_stroke* strokes, size_t count,
         status = error(e, RMR_ERR_LIMIT, i, "path memory limit");
         break;
       }
+
       paths[i].elements = calloc(s->point_count, sizeof(rmr_element));
+
       if (!paths[i].elements) {
         status = error(e, RMR_ERR_OUT_OF_MEMORY, i, "path allocation failed");
         break;
       }
+
       paths[i].count = s->point_count;
+
       for (size_t j = 0; j < s->point_count; j++)
         paths[i].elements[j] =
             (rmr_element){.kind = j ? RMR_LINE : RMR_MOVE,
@@ -382,8 +401,10 @@ rmr_status rmr_lines_plan_with_raster(const rm_stroke* strokes, size_t count,
       remaining.maximum_plan_bytes -= used_bytes;
       remaining.maximum_elements -= used_elements;
       status = rmr_lines_outline(s, &remaining, &paths[i], e);
+
       if (status != RMR_OK) break;
     }
+
     used_bytes += paths[i].count * sizeof(rmr_element);
     used_elements += paths[i].count;
 
@@ -391,7 +412,9 @@ rmr_status rmr_lines_plan_with_raster(const rm_stroke* strokes, size_t count,
       rmr_limits remaining = l;
       remaining.maximum_plan_bytes -= used_bytes;
       status = rmr_lines_mask_with_raster(s, raster, &remaining, &masks[i], e);
+
       if (status != RMR_OK) break;
+
       used_bytes += masks[i].stride * masks[i].height;
     }
 
@@ -422,28 +445,34 @@ rmr_status rmr_lines_plan_with_raster(const rm_stroke* strokes, size_t count,
 
   if (status == RMR_OK) {
     size_t erase_count = 0, reference_count = 0, work = 0;
+
     for (size_t i = 0; i < count; i++)
       if (rmr_path_eraser(strokes[i].tool)) {
         if (paths[i].count)
           erasers[erase_count++] = (erase_record){i, path_box(paths[i])};
+
         draws[i].path = (rmr_path_view){0};
       }
 
     /* Erasers are in stroke order and only affect earlier ink. */
     size_t first = 0;
+
     for (size_t i = 0; i < count && status == RMR_OK; i++) {
       if (!draws[i].path.count) continue;
       while (first < erase_count && erasers[first].position <= i) first++;
+
       for (size_t k = first; k < erase_count; k++) {
         if (work++ == l.maximum_elements) {
           status = error(e, RMR_ERR_LIMIT, i, "eraser intersection work limit");
           break;
         }
+
         if (intersects(reaches[i], erasers[k].bounds)) {
           if (reference_count == l.maximum_elements) {
             status = error(e, RMR_ERR_LIMIT, i, "eraser reference limit");
             break;
           }
+
           draws[i].eraser_count++;
           reference_count++;
         }
@@ -455,6 +484,7 @@ rmr_status rmr_lines_plan_with_raster(const rm_stroke* strokes, size_t count,
         status = error(e, RMR_ERR_LIMIT, 0, "eraser reference memory limit");
       else {
         cuts = calloc(reference_count, sizeof *cuts);
+
         if (!cuts)
           status = error(e, RMR_ERR_OUT_OF_MEMORY, 0,
                          "eraser references allocation failed");
@@ -462,11 +492,14 @@ rmr_status rmr_lines_plan_with_raster(const rm_stroke* strokes, size_t count,
           used_bytes += reference_count * sizeof *cuts;
           size_t at = 0;
           first = 0;
+
           for (size_t i = 0; i < count; i++)
             if (draws[i].eraser_count) {
               draws[i].erasers = cuts + at;
+
               while (first < erase_count && erasers[first].position <= i)
                 first++;
+
               for (size_t k = first; k < erase_count; k++)
                 if (intersects(reaches[i], erasers[k].bounds)) {
                   rmr_path p = paths[erasers[k].position];

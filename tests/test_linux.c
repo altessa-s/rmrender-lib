@@ -945,6 +945,7 @@ static void rotations(void) {
                                     {50, 40, 220, 140}};
         page.source_rect = visible[rotation / 90];
       }
+
       rmr_point size;
       OK(rmr_linux_pdf_source_size(source_pdf, 0, &size, &error));
       CHECK(size.x == page.source_rect.width &&
@@ -982,8 +983,10 @@ static void rotations(void) {
       const uint8_t *aa = FPDFBitmap_GetBuffer(ba),
                     *ab = FPDFBitmap_GetBuffer(bb);
       size_t diff = 0;
+
       for (size_t k = 0; k < 60 * 60 * 4; k++)
         if (abs((int)aa[k] - (int)ab[k]) > 2) diff++;
+
       CHECK(diff < 100);
 
       FPDFBitmap_Destroy(ba);

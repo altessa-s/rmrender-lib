@@ -32,6 +32,7 @@ int main(void) {
   equal(bounds(&page, RMR_EDGE_UNCUT, 0), -50, 0, 100, 200);
   stroke.point_count = 2;
   equal(bounds(&page, RMR_EDGE_UNCUT, 0), -50, 0, 100, 200);
+
   for (int i = 0; i < 2; i++) {
     rm_stroke_point bad = i ? (rm_stroke_point){.width = -1}
                             : (rm_stroke_point){.x = INFINITY, .y = INFINITY};
@@ -44,6 +45,7 @@ int main(void) {
     CHECK(rmr_lines_plan(&stroke, 1, (rmr_rect){0, 0, 100, 200}, nullptr, &plan,
                          nullptr) == RMR_ERR_INVALID_ARGUMENT);
   }
+
   stroke.points = points;
   points[1].x = -.01f;
   equal(bounds(&page, RMR_EDGE_RIBBON, 0), -50, 0, 100, 200);
@@ -165,9 +167,11 @@ int main(void) {
   OK(rmr_apple_bitmap(p, 1, (rmr_color){0}, nullptr, nullptr, nullptr, &bitmap,
                       nullptr));
   CHECK(bitmap.width == 100 && bitmap.height == 200);
+
   for (size_t y = 0; y < bitmap.height; y++)
     for (size_t x = 0; x < bitmap.width; x++)
       CHECK(bitmap.pixels[y * bitmap.stride + x * 4 + 3] == 0);
+
   rmr_bitmap_free(&bitmap);
   rmr_plan_free(p);
 #endif
@@ -189,9 +193,11 @@ int main(void) {
                       &bitmap, nullptr));
   CHECK(bitmap.width == 405 && bitmap.height > 1750);
   CHECK(bitmap.pixels[1750 * bitmap.stride + 202 * 4 + 3] == 255);
+
   for (size_t y = 0; y < 1700; y++)
     for (size_t x = 0; x < bitmap.width; x++)
       CHECK(bitmap.pixels[y * bitmap.stride + x * 4 + 3] == 0);
+
   rmr_bitmap_free(&bitmap);
 #endif
   rmr_plan_free(p);

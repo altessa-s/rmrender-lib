@@ -9,6 +9,7 @@
 #include <rmrender/apple.h>
 #endif
 
+/* Pins highlight colors: the palette, the argb override and its alpha. */
 static void highlight_colors(void) {
   rm_highlight h = {.color = RM_COLOR_YELLOW};
   rmr_color yellow, fill;
@@ -177,8 +178,10 @@ int main(void) {
     OK(rmr_apple_bitmap(plan, 2, (rmr_color){1, 1, 1, 1}, nullptr, nullptr,
                         nullptr, &bitmap, nullptr));
     bool ink = false;
+
     for (size_t i = 0; i < bitmap.stride * bitmap.height; i += 4)
       if (bitmap.pixels[i] < 255) ink = true;
+
     CHECK(ink);
     rmr_bitmap_free(&bitmap);
 

@@ -37,6 +37,8 @@ static void stream(fixture* f, unsigned id, const char* body) {
       strlen(body), body);
 }
 
+/* Builds the shared source PDF, with a document-level permission
+ * signature when certified is set. */
 static inline fixture source(bool certified) {
   fixture f = {0};
   add(&f, "%%PDF-1.7\n");
@@ -87,8 +89,10 @@ static inline fixture source(bool certified) {
 
   size_t x = f.n;
   add(&f, "xref\n0 17\n0000000000 65535 f \n");
+
   for (unsigned i = 1; i < 17; i++)
     add(&f, "%010zu %05u n \n", f.offsets[i], f.gen[i]);
+
   add(&f,
       "trailer\n<< /Size 17 /Root 1 0 R /ID [<0102><0304>] "
       ">>\nstartxref\n%zu\n%%%%EOF\n",

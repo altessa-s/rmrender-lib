@@ -31,10 +31,12 @@ rmr_status rmr_lines_highlight_color(const rm_highlight* h, rmr_color* out,
                        .argb = h->argb};
   rmr_stroke_style style;
   rmr_status s = rmr_lines_style(&palette, &style, e);
+
   if (s != RMR_OK) return s;
 
   rmr_color color = style.color;
   color.alpha = 1;
+
   if (!has_argb &&
       (h->color == RM_COLOR_YELLOW || h->color == RM_COLOR_YELLOW_2 ||
        h->color == RM_COLOR_HIGHLIGHT))

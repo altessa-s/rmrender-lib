@@ -17,6 +17,8 @@ static inline bool rmr_path_eraser(rm_pen_tool tool) {
   return tool == RM_TOOL_ERASER || tool == rmr_masked_eraser;
 }
 
+/* True when the point and its width are finite, the width is not negative
+ * and both coordinates lie within +-limit. */
 static inline bool rmr_valid_point(rm_stroke_point p, double limit) {
   return isfinite(p.x) && isfinite(p.y) && isfinite(p.width) && p.width >= 0 &&
          fabs(p.x) <= limit && fabs(p.y) <= limit;
@@ -29,6 +31,7 @@ static inline bool rmr_coincident(const rm_stroke* s) {
   for (size_t i = 1; i < s->point_count; i++)
     if (s->points[i].x != s->points[0].x || s->points[i].y != s->points[0].y)
       return false;
+
   return true;
 }
 
@@ -36,23 +39,33 @@ static inline bool rmr_coincident(const rm_stroke* s) {
  * through 1.84 page pixels disappeared, synthetic 2 px strokes stayed. */
 static constexpr double rmr_min_highlighter_extent = 2.0;
 
+/* True when the tablet drops this stroke when the page is reopened: a
+ * coincident pen stroke, or a highlighter stroke spanning under
+ * rmr_min_highlighter_extent. */
 static inline bool rmr_hidden_ink(const rm_stroke* s) {
   if (s->tool != RM_TOOL_HIGHLIGHTER_1 && s->tool != RM_TOOL_HIGHLIGHTER_2)
     return rmr_coincident(s);
+
   if (s->point_count < 2) return true;
+
   double left = s->points[0].x, right = left, top = s->points[0].y,
          bottom = top;
+
   for (size_t i = 0; i < s->point_count; i++) {
     double x = s->points[i].x, y = s->points[i].y;
+
     if (!isfinite(x) || !isfinite(y)) return false;
+
     left = fmin(left, x);
     right = fmax(right, x);
     top = fmin(top, y);
     bottom = fmax(bottom, y);
+
     if (right - left >= rmr_min_highlighter_extent ||
         bottom - top >= rmr_min_highlighter_extent)
       return false;
   }
+
   return hypot(right - left, bottom - top) < rmr_min_highlighter_extent;
 }
 

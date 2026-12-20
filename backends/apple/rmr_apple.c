@@ -205,9 +205,12 @@ static rmr_status draw_pdf(apple_context* a, const rmr_draw* d) {
     return RMR_ERR_LIMIT;
 
   CGDataProviderRef provider = owned_provider(d->image.bytes, d->image.size);
+
   if (!provider) return RMR_ERR_OUT_OF_MEMORY;
+
   CGPDFDocumentRef document = CGPDFDocumentCreateWithProvider(provider);
   CGDataProviderRelease(provider);
+
   if (!document) return RMR_ERR_BACKEND;
 
   if (CGPDFDocumentIsEncrypted(document) &&
@@ -217,12 +220,14 @@ static rmr_status draw_pdf(apple_context* a, const rmr_draw* d) {
   }
 
   CGPDFPageRef page = CGPDFDocumentGetPage(document, d->pdf_page + 1);
+
   if (!page) {
     CGPDFDocumentRelease(document);
     return RMR_ERR_INVALID_ARGUMENT;
   }
 
   CGRect box = CGPDFPageGetBoxRect(page, rmr_visible_box_type(page));
+
   if (!isfinite(box.origin.x) || !isfinite(box.origin.y) ||
       !isfinite(box.size.width) || !isfinite(box.size.height) ||
       box.size.width <= 0 || box.size.height <= 0) {
@@ -231,6 +236,7 @@ static rmr_status draw_pdf(apple_context* a, const rmr_draw* d) {
   }
 
   CGPathRef path = make_path(d->path);
+
   if (!path) {
     CGPDFDocumentRelease(document);
     return RMR_ERR_OUT_OF_MEMORY;

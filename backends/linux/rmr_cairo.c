@@ -418,10 +418,12 @@ static rmr_status paint_pdf_locked(drawing* c, const rmr_draw* d) {
     c->over = true;
     return RMR_ERR_LIMIT;
   }
+
   if (d->pdf_page > INT_MAX) return RMR_ERR_LIMIT;
 
   FPDF_DOCUMENT doc =
       FPDF_LoadMemDocument64(d->image.bytes, d->image.size, nullptr);
+
   if (!doc) return RMR_ERR_BACKEND;
 
   FPDF_PAGE page = FPDF_LoadPage(doc, (int)d->pdf_page);
@@ -430,28 +432,36 @@ static rmr_status paint_pdf_locked(drawing* c, const rmr_draw* d) {
   rmr_rect media = {0};
   rmr_transform n = {0};
   rmr_pdf_page_geometry* geometry = nullptr;
+
   if (s == RMR_OK) {
     size_t count = 0;
     s = rmr_pdf_pages(d->image.bytes, d->image.size, &c->limits, nullptr, 0,
                       &count, nullptr);
+
     if (s == RMR_OK &&
         (d->pdf_page >= count ||
          count > c->limits.maximum_plan_bytes / sizeof *geometry))
       s = RMR_ERR_LIMIT;
+
     if (s == RMR_OK) {
       geometry = calloc(count, sizeof *geometry);
+
       if (!geometry) s = RMR_ERR_OUT_OF_MEMORY;
     }
+
     if (s == RMR_OK)
       s = rmr_pdf_pages(d->image.bytes, d->image.size, &c->limits, geometry,
                         count, &count, nullptr);
+
     if (s == RMR_OK && !geometry[d->pdf_page].has_media)
       s = RMR_ERR_UNSUPPORTED;
 
     if (s == RMR_OK) {
       media = geometry[d->pdf_page].media;
+
       if (!rmr_pdfium_visible_box(page, media, &page_box)) s = RMR_ERR_BACKEND;
     }
+
     if (s == RMR_OK) {
       rmr_pdf_page_geometry g = geometry[d->pdf_page];
       rmr_rect m = {page_box.left, page_box.bottom,
@@ -462,8 +472,10 @@ static rmr_status paint_pdf_locked(drawing* c, const rmr_draw* d) {
     }
     free(geometry);
   }
+
   if (s == RMR_OK && c->parts) {
     s = segment_end(c);
+
     if (s == RMR_OK) {
       rmr_transform t = d->image.transform, q = c->sheet.transform;
       rmr_transform a = {
@@ -479,26 +491,32 @@ static rmr_status paint_pdf_locked(drawing* c, const rmr_draw* d) {
       FPDF_PAGE wrap =
           wrapper ? FPDFPage_New(wrapper, 0, c->sheet.width, c->sheet.height)
                   : nullptr;
+
       if (!wrap)
         s = RMR_ERR_OUT_OF_MEMORY;
       else {
         s = rmr_pdfium_form(wrapper, wrap, doc, d->pdf_page, media, final);
+
         if (s == RMR_OK) {
           FPDF_PAGEOBJECT object = FPDFPage_GetObject(wrap, 0);
           FPDFPageObj_SetBlendMode(object,
                                    d->blend == RMR_BLEND_DARKEN     ? "Darken"
                                    : d->blend == RMR_BLEND_MULTIPLY ? "Multiply"
                                                                     : "Normal");
+
           if (!FPDFPageObj_SetFillColor(
                   object, 0, 0, 0, (unsigned int)lrint(d->color.alpha * 255)) ||
               !FPDFPage_GenerateContent(wrap))
             s = RMR_ERR_BACKEND;
 
           rmr_buffer raw = {0}, clipped = {0};
+
           if (s == RMR_OK) {
             s = rmr_pdfium_save(wrapper, &c->limits, &raw);
+
             if (s == RMR_ERR_LIMIT) c->over = true;
           }
+
           if (s == RMR_OK)
             s = rmr_pdf_clip(raw.bytes, raw.size, d->path, q, &c->limits,
                              &clipped);
@@ -516,6 +534,7 @@ static rmr_status paint_pdf_locked(drawing* c, const rmr_draw* d) {
       }
 
       if (wrapper) FPDF_CloseDocument(wrapper);
+
       segment_start(c);
     }
 
@@ -531,6 +550,7 @@ static rmr_status paint_pdf_locked(drawing* c, const rmr_draw* d) {
     if (s == RMR_OK) {
       cairo_surface_t* surf =
           cairo_image_surface_create(CAIRO_FORMAT_ARGB32, (int)iw, (int)ih);
+
       if (cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS)
         s = RMR_ERR_OUT_OF_MEMORY;
       else {
@@ -538,6 +558,7 @@ static rmr_status paint_pdf_locked(drawing* c, const rmr_draw* d) {
             FPDFBitmap_CreateEx((int)iw, (int)ih, FPDFBitmap_BGRA,
                                 cairo_image_surface_get_data(surf),
                                 cairo_image_surface_get_stride(surf));
+
         if (!bm)
           s = RMR_ERR_BACKEND;
         else {
@@ -560,12 +581,14 @@ static rmr_status paint_pdf_locked(drawing* c, const rmr_draw* d) {
                            matrix.d * ph + matrix.f,
                            matrix.b * pw + matrix.d * ph + matrix.f};
             double left = xx[0], right = xx[0], top = yy[0], bottom = yy[0];
+
             for (size_t k = 1; k < 4; k++) {
               left = fmin(left, xx[k]);
               right = fmax(right, xx[k]);
               top = fmin(top, yy[k]);
               bottom = fmax(bottom, yy[k]);
             }
+
             FS_RECTF clip = {(float)left, (float)top, (float)right,
                              (float)bottom};
 
@@ -579,9 +602,11 @@ static rmr_status paint_pdf_locked(drawing* c, const rmr_draw* d) {
           /* PDFium BGRA is straight alpha; Cairo ARGB32 is premultiplied. */
           uint8_t* pixels = cairo_image_surface_get_data(surf);
           size_t stride = (size_t)cairo_image_surface_get_stride(surf);
+
           for (size_t yy = 0; yy < ih; yy++)
             for (size_t xx = 0; xx < iw; xx++) {
               uint8_t* v = pixels + yy * stride + xx * 4;
+
               for (size_t channel = 0; channel < 3; channel++)
                 v[channel] =
                     (uint8_t)(((unsigned)v[channel] * v[3] + 127) / 255);
@@ -604,6 +629,7 @@ static rmr_status paint_pdf_locked(drawing* c, const rmr_draw* d) {
   }
 
   if (page) FPDF_ClosePage(page);
+
   FPDF_CloseDocument(doc);
   return s;
 }
