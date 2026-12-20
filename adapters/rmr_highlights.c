@@ -17,15 +17,17 @@ static rmr_status fail(rmr_error* e, rmr_status s) {
   return s;
 }
 
-/* Opaque fill color for a highlight, derived from its stroke color/ARGB,
- * with the legacy yellow family remapped to a fixed highlight yellow. */
+/* Highlights ignore ARGB placeholders with zero RGB. Without an override,
+ * use the palette with the legacy yellow family remapped to highlight yellow.
+ * The fill is always opaque. */
 rmr_status rmr_lines_highlight_color(const rm_highlight* h, rmr_color* out,
                                      rmr_error* e) {
   if (!h || !out) return fail(e, RMR_ERR_INVALID_ARGUMENT);
 
+  bool has_argb = h->has_argb && (h->argb & 0x00ffffffu) != 0;
   rm_stroke palette = {.tool = RM_TOOL_FINELINER_2,
                        .color = h->color,
-                       .has_argb = h->has_argb,
+                       .has_argb = has_argb,
                        .argb = h->argb};
   rmr_stroke_style style;
   rmr_status s = rmr_lines_style(&palette, &style, e);
@@ -33,7 +35,7 @@ rmr_status rmr_lines_highlight_color(const rm_highlight* h, rmr_color* out,
 
   rmr_color color = style.color;
   color.alpha = 1;
-  if (!h->has_argb &&
+  if (!has_argb &&
       (h->color == RM_COLOR_YELLOW || h->color == RM_COLOR_YELLOW_2 ||
        h->color == RM_COLOR_HIGHLIGHT))
     color = (rmr_color){1, .996, .356, 1};

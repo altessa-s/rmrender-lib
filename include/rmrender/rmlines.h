@@ -324,8 +324,9 @@ typedef struct {
     double margin, const rmr_text_extent* text, const rmr_limits* limits,
     rmr_rect* out, rmr_error* error);
 
-/* Opaque fill color for a highlight, derived from its stroke color/ARGB,
- * with the legacy yellow family remapped to a fixed highlight yellow. */
+/* Highlights ignore ARGB placeholders with zero RGB. Without an override,
+ * use the palette with the legacy yellow family remapped to highlight yellow.
+ * The fill is always opaque. */
 [[nodiscard]] RMR_API rmr_status rmr_lines_highlight_color(
     const rm_highlight* highlight, rmr_color* out, rmr_error* error);
 
