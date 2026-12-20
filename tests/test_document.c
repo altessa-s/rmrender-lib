@@ -8,11 +8,13 @@
 
 #include "test.h"
 
+/* Page count of the large-document case. */
 enum { MANY = 2000 };
 
+/* Growable character buffer for building .content JSON. */
 typedef struct {
-  char* bytes;
-  size_t size, capacity;
+  char* bytes;           /* The text. */
+  size_t size, capacity; /* Length and allocated size. */
 } text;
 
 /* Append printf-formatted text to t, growing it as needed. */
@@ -22,11 +24,13 @@ static void append(text* t, const char* format, ...) {
   int n = vsnprintf(nullptr, 0, format, args);
   va_end(args);
   CHECK(n >= 0);
+
   if (t->size + (size_t)n + 1 > t->capacity) {
     t->capacity = (t->size + (size_t)n + 1) * 2;
     t->bytes = realloc(t->bytes, t->capacity);
     CHECK(t->bytes);
   }
+
   va_start(args, format);
   vsnprintf(t->bytes + t->size, t->capacity - t->size, format, args);
   va_end(args);
@@ -54,6 +58,7 @@ static text crdt_content(void) {
   append(&t,
          "{\"cPages\":{\"lastOpened\":{\"timestamp\":\"1:1\",\"value\":"
          "\"\"},\"pages\":[");
+
   for (size_t i = 0; i < MANY; i++) {
     page_id(i, id);
     append(&t,
@@ -62,13 +67,16 @@ static text crdt_content(void) {
            "\"template\":{\"timestamp\":\"1:1\",\"value\":\"Blank\"}",
            i ? "," : "", id, 'a' + (int)(i / 676 % 26),
            'a' + (int)(i / 26 % 26), 'a' + (int)(i % 26), i);
+
     if (i % 3 == 0)
       append(&t,
              ",\"scrollTime\":{\"timestamp\":\"1:1\",\"value\":"
              "\"1715000000000\"},\"verticalScroll\":{\"timestamp\":"
              "\"1:1\",\"value\":0}");
+
     append(&t, "}");
   }
+
   page_id(10, id);
   append(&t,
          ",{\"id\":\"%s\",\"idx\":{\"value\":\"a\"},\"template\":{\"value\":"
@@ -92,15 +100,19 @@ static text flat_content(void) {
   text t = {0};
   char id[37];
   append(&t, "{\"pages\":[");
+
   for (size_t i = 0; i < MANY; i++) {
     page_id(i, id);
     append(&t, "%s\"%s\"", i ? "," : "", id);
   }
+
   page_id(5, id);
   append(&t, ",\"%s\"", id);
   page_id(7, id);
   append(&t, ",\"%s\"],\"redirectionPageMap\":[", id);
+
   for (size_t i = 0; i < MANY; i++) append(&t, "%zu,", i);
+
   append(&t, "1,2]}");
   return t;
 }
@@ -121,13 +133,16 @@ static void many_pages(void) {
   const rmr_document_page* first = rmr_document_layout_page(d, 0);
   CHECK(!strcmp(first->id, id) && !strcmp(first->template_name, "Grid") &&
         !first->has_source);
+
   for (size_t i = 0, at = 1; i < MANY; i++) {
     if (i == 10) continue;
+
     const rmr_document_page* page = rmr_document_layout_page(d, at++);
     page_id(i, id);
     CHECK(!strcmp(page->id, id) && !strcmp(page->template_name, "Blank"));
     CHECK(page->has_source && page->source_page == i);
   }
+
   rmr_document_layout_free(d);
   free(t.bytes);
 
@@ -135,18 +150,22 @@ static void many_pages(void) {
   OK(rmr_document_layout_decode(t.bytes, t.size, nullptr, &d, nullptr));
   CHECK(rmr_document_layout_count(d) == MANY &&
         rmr_document_layout_deleted_count(d) == 0);
+
   for (size_t i = 0; i < MANY; i++) {
     const rmr_document_page* page = rmr_document_layout_page(d, i);
     page_id(i, id);
     CHECK(!strcmp(page->id, id) && page->has_source && page->source_page == i);
   }
+
   rmr_document_layout_free(d);
   free(t.bytes);
 
   t = (text){0};
   append(&t, "{\"pages\":[");
+
   for (size_t i = 0; i < MANY; i++)
     append(&t, "%s\"%01000zu\"", i ? "," : "", i);
+
   append(&t, "]}");
   rmr_error error = {0};
   d = nullptr;
@@ -156,6 +175,9 @@ static void many_pages(void) {
   free(t.bytes);
 }
 
+/* Pins document layout decoding: pages are ordered by idx, deleted pages are
+ * counted apart, a second page with the same id is dropped, redir values are
+ * validated and a truncated document is rejected at every length. */
 int main(void) {
   many_pages();
 
@@ -188,6 +210,7 @@ int main(void) {
           RMR_OK);
     CHECK(sentinel == d);
   }
+
   rmr_document_layout_free(d);
 
   const char flat[] =

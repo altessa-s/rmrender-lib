@@ -7,6 +7,7 @@
 #include "linux.h"
 #include "pdf.h"
 
+/* A source PDF opened for overlay, incremental update or recomposition. */
 typedef struct rmr_linux_pdf_source rmr_linux_pdf_source;
 
 /* Sources must pass the bounded portable reader (pdf.h), including the refusals
@@ -74,11 +75,14 @@ rmr_linux_pdf_source_size(const rmr_linux_pdf_source* source, size_t page,
     const rmr_limits* limits, const rmr_pdf_options* options,
     rmr_cancel_fn cancel, void* context, rmr_buffer* out,
     rmr_pdf_report* report, rmr_error* error);
+/* Appends plans to a source PDF as an incremental update, with options. */
 [[nodiscard]] RMR_API rmr_status rmr_linux_pdf_incremental_with_options(
     const rmr_linux_pdf_source* source, const rmr_pdf_page* pages, size_t count,
     const rmr_limits* limits, const rmr_pdf_options* options,
     rmr_cancel_fn cancel, void* context, rmr_buffer* out,
     rmr_pdf_incremental_report* report, rmr_error* error);
+/* Recomposes a source PDF from its pages with plans drawn on them, with
+ * options. */
 [[nodiscard]] RMR_API rmr_status rmr_linux_pdf_recompose_with_options(
     const rmr_linux_pdf_source* source, const rmr_pdf_page* pages, size_t count,
     const rmr_limits* limits, const rmr_pdf_options* options,

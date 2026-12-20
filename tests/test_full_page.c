@@ -16,6 +16,7 @@
 #define CARET_TOLERANCE 1e-8
 #endif
 
+/* Pins the marks a page of highlighter strokes produces. */
 static void marks_contract(void) {
   rm_stroke_point points[] = {{.x = 10, .y = 20, .width = 40},
                               {.x = 80, .y = 20, .width = 40}};
@@ -81,9 +82,12 @@ static void marks_contract(void) {
   CHECK(!rmr_page_marks_view(nullptr));
 }
 
+/* Pins the mark sheet built from a small bitmap. */
 static void sheet_contract(void) {
   uint8_t pixels[80] = {0};
+
   for (size_t y = 0; y < 4; y++)
+
     for (size_t x = 0; x < 4; x++) {
       pixels[y * 20 + x * 4] = 64;
       pixels[y * 20 + x * 4 + 3] = 128;
@@ -141,6 +145,8 @@ static void sheet_contract(void) {
   CHECK(around.x0 == 0 && around.y0 == 0 && around.x1 == 1 && around.y1 == 1);
 }
 
+/* Runs the marks and sheet cases, then lays out Arabic text with the fonts in
+ * argv[1]. */
 int main(int argc, char** argv) {
   marks_contract();
   sheet_contract();
@@ -173,6 +179,7 @@ int main(int argc, char** argv) {
   const double starts[] = {-230.192, -241.136, -244.912, -237.616,
                            -234.608, -235.216, -217.552};
   const double ends[] = {-202, -194.4288, -202, -194.4288, -202, -202.96, -202};
+
   for (size_t li = 0; li < 7; li++) {
     rmr_text_line measured;
     OK(native(layout_line)(layout, 0, li, &measured, nullptr));
@@ -247,8 +254,11 @@ int main(int argc, char** argv) {
   OK(native(bitmap)(plan, .5, (rmr_color){1, 1, 1, 1}, nullptr, nullptr,
                     nullptr, &bitmap, &error));
   size_t ink = 0;
+
   for (size_t i = 0; i < bitmap.height * bitmap.stride; i += 4)
+
     if (bitmap.pixels[i] < 200) ink++;
+
   CHECK(ink > 100);
 
   rmm_page_box blocks[] = {view->bands[0].box, view->highlights[0].band.box};

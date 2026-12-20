@@ -6,12 +6,16 @@
 
 #include "test.h"
 
+/* What the anchor resolver stub recorded: call count and pen position, and the
+ * status it returns. */
 typedef struct {
-  size_t calls;
-  rmr_point pen;
-  rmr_status status;
+  size_t calls;      /* Number of calls. */
+  rmr_point pen;     /* The pen position the stub returns. */
+  rmr_status status; /* The status the stub returns. */
 } state;
 
+/* Anchor resolver stub that checks the end-of-text anchor, counts the call and
+ * returns the configured pen position. */
 static rmr_status resolve(void* context, const rm_text_anchor* anchor,
                           rmr_point* out) {
   state* s = context;
@@ -21,6 +25,8 @@ static rmr_status resolve(void* context, const rm_text_anchor* anchor,
   return s->status;
 }
 
+/* Pins that rmr_lines_place_scene moves anchored strokes with the position the
+ * resolver returns and leaves unanchored strokes alone. */
 int main(void) {
   rm_stroke_point points[] = {
       {.x = 1, .y = 2, .width = 8, .pressure = .5f, .speed = 31},

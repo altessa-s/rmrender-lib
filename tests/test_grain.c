@@ -7,6 +7,7 @@
 #include "rmr_internal.h"
 #include "test.h"
 
+/* Backend begin stub that fails the test if it is ever called. */
 static rmr_status untouched_begin(void* context, rmr_rect viewport) {
   (void)context;
   (void)viewport;
@@ -14,6 +15,7 @@ static rmr_status untouched_begin(void* context, rmr_rect viewport) {
   return RMR_OK;
 }
 
+/* Backend draw stub that fails the test if it is ever called. */
 static rmr_status untouched_draw(void* context, const rmr_draw* draw) {
   (void)context;
   (void)draw;
@@ -21,17 +23,22 @@ static rmr_status untouched_draw(void* context, const rmr_draw* draw) {
   return RMR_OK;
 }
 
+/* Backend end stub that fails the test if it is ever called. */
 static rmr_status untouched_end(void* context) {
   (void)context;
   CHECK(false);
   return RMR_OK;
 }
 
+/* Backend abort stub that fails the test if it is ever called. */
 static void untouched_abort(void* context) {
   (void)context;
   CHECK(false);
 }
 
+/* Pins rmr_grain_box and rmr_grain_mask: the box includes the stroke width, a
+ * streak mask is compared with a second build from the same points, and a small
+ * plan byte limit is refused. */
 int main(void) {
   rmr_grain_point points[] = {
       {0, 0, 12, 128, 10}, {40, 10, 20, 210, 60}, {40, 10, 10, 255, 0}};
@@ -51,8 +58,10 @@ int main(void) {
                     nullptr));
   CHECK(mask.width == 116 && mask.height == 56 && mask.stride == 15);
   CHECK(memcmp(mask.bytes, again.bytes, mask.stride * mask.height) == 0);
+
   for (size_t row = 0; row < mask.height; row++)
     CHECK((mask.bytes[row * mask.stride + 14] & 15) == 15);
+
   rmr_mask_free(&again);
 
   rmr_limits limits = rmr_limits_default();
@@ -73,6 +82,7 @@ int main(void) {
                        &again, nullptr) == RMR_ERR_INVALID_ARGUMENT);
 
   points[0].x = 0;
+
   for (size_t fail = 0; fail < 2; fail++) {
     rmr_test_fail_after(fail);
     CHECK(rmr_grain_mask(points, 3, RMR_GRAIN_STREAK, box, nullptr, nullptr,

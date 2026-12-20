@@ -13,10 +13,12 @@
 #include "rmr_linux_internal.h"
 #include "rmr_pdf_platform.h"
 
+/* A source PDF opened with PDFium, with its data and document. */
 struct rmr_linux_pdf_source {
-  rmr_buffer data;
-  size_t count;
-  rmr_pdf_page_geometry* geometry;
+  rmr_buffer data;                 /* The PDF bytes. */
+  size_t count;                    /* Number of pages. */
+  rmr_pdf_page_geometry* geometry; /* MediaBox and rotation of each page. */
+  /* The visible rectangle of each page after rotation and cropping. */
   rmr_rect* visible;
 };
 
@@ -35,6 +37,7 @@ size_t rmr_linux_pdf_source_count(const rmr_linux_pdf_source* s) {
   return s ? s->count : 0;
 }
 
+/* Opens a source PDF from bytes. */
 rmr_status rmr_linux_pdf_source_create(const uint8_t* bytes, size_t size,
                                        const rmr_limits* given,
                                        rmr_linux_pdf_source** out,
@@ -121,6 +124,8 @@ rmr_status rmr_linux_pdf_source_create(const uint8_t* bytes, size_t size,
   return RMR_OK;
 }
 
+/* Reports the visible size of a source page in PDF points, or an error when the
+ * page is out of range. */
 rmr_status rmr_linux_pdf_source_size(const rmr_linux_pdf_source* s, size_t page,
                                      rmr_point* out, rmr_error* e) {
   if (!s || !out || page >= s->count)
@@ -181,6 +186,7 @@ static rmr_rect box(rmr_transform t, double w, double h) {
   return (rmr_rect){left, bottom, right - left, top - bottom};
 }
 
+/* Updates a source PDF with marks as an incremental update. */
 rmr_status rmr_linux_pdf_update_marks(
     const rmr_linux_pdf_source* source, const rmr_pdf_page* pages, size_t count,
     const rmr_pdf_marks* marks, const rmr_limits* given,
@@ -288,6 +294,7 @@ rmr_status rmr_linux_pdf_update_marks(
              : rmr_linux_error(e, s, "incremental PDF export failed");
 }
 
+/* Appends marks to a source PDF as an incremental update. */
 rmr_status rmr_linux_pdf_incremental_marks(
     const rmr_linux_pdf_source* source, const rmr_pdf_page* pages, size_t count,
     const rmr_pdf_marks* marks, const rmr_limits* limits,
@@ -299,6 +306,7 @@ rmr_status rmr_linux_pdf_incremental_marks(
                                     report, e);
 }
 
+/* Appends plans to a source PDF as an incremental update. */
 rmr_status rmr_linux_pdf_incremental(
     const rmr_linux_pdf_source* source, const rmr_pdf_page* pages, size_t count,
     const rmr_limits* limits, rmr_cancel_fn cancel, void* ctx, rmr_buffer* out,
@@ -308,6 +316,7 @@ rmr_status rmr_linux_pdf_incremental(
                                          report, e);
 }
 
+/* Appends plans to a source PDF as an incremental update, with options. */
 rmr_status rmr_linux_pdf_incremental_with_options(
     const rmr_linux_pdf_source* source, const rmr_pdf_page* pages, size_t count,
     const rmr_limits* limits, const rmr_pdf_options* options,
@@ -321,12 +330,13 @@ rmr_status rmr_linux_pdf_incremental_with_options(
 /* Outline entries kept from a source PDF and how deep they may nest, as the
  * Apple backend bounds them (outline_shape says how). */
 typedef struct {
-  rmr_pdf_local_link* links;
-  rmr_pdf_outline* outline;
-  FPDF_BOOKMARK* bookmarks; /* each entry's, in outline order */
+  rmr_pdf_local_link* links; /* The links of the pages. */
+  rmr_pdf_outline* outline;  /* The outline entries. */
+  FPDF_BOOKMARK* bookmarks;  /* each entry's, in outline order */
   size_t* page_map;
+  /* Counts, memory used in bytes and work charged against the limits. */
   size_t link_count, outline_count, bytes, work;
-  size_t link_capacity, outline_capacity;
+  size_t link_capacity, outline_capacity; /* Table sizes of the two lists. */
   bool outline_limit; /* set when the outline exceeds its bounds */
 } navigation;
 
@@ -334,6 +344,7 @@ typedef struct {
 static void navigation_free(navigation* n) {
   for (size_t i = 0; i < n->outline_count; i++)
     free((void*)(uintptr_t)n->outline[i].title);
+
   free(n->links);
   free(n->outline);
   free(n->bookmarks);
@@ -345,9 +356,12 @@ static void navigation_free(navigation* n) {
  * memory runs out. */
 static void* room(void* items, size_t* capacity, size_t count, size_t size) {
   if (count < *capacity) return items;
+
   size_t more = *capacity ? *capacity * 2 : 16;
   void* grown = realloc(items, more * size);
+
   if (grown) *capacity = more;
+
   return grown;
 }
 
@@ -395,11 +409,14 @@ static bool local_destination(FPDF_DOCUMENT src, FPDF_DEST dest,
 static FPDF_DEST link_destination(FPDF_DOCUMENT doc, FPDF_LINK link) {
   FPDF_DEST dest = FPDFLink_GetDest(doc, link);
   FPDF_ACTION action = FPDFLink_GetAction(link);
+
   if (!dest && action && FPDFAction_GetType(action) == PDFACTION_GOTO)
     dest = FPDFAction_GetDest(doc, action);
+
   return dest;
 }
 
+/* Returns the next bookmark after a sibling under a parent. */
 FPDF_BOOKMARK rmr_linux_bookmark_next(FPDF_DOCUMENT document,
                                       FPDF_BOOKMARK parent,
                                       FPDF_BOOKMARK previous, size_t* remaining,
@@ -407,13 +424,16 @@ FPDF_BOOKMARK rmr_linux_bookmark_next(FPDF_DOCUMENT document,
   FPDF_BOOKMARK entry = previous
                             ? FPDFBookmark_GetNextSibling(document, previous)
                             : FPDFBookmark_GetFirstChild(document, parent);
+
   if (entry) {
     if (!*remaining) {
       *overflow = true;
       return nullptr;
     }
+
     --*remaining;
   }
+
   return entry;
 }
 
@@ -431,9 +451,11 @@ static rmr_status navigation_collect(navigation* n, FPDF_DOCUMENT src,
   n->page_map = malloc(n->bytes);
 
   if (!n->page_map) return RMR_ERR_OUT_OF_MEMORY;
+
   for (size_t i = 0; i < source->count; i++) n->page_map[i] = SIZE_MAX;
 
   for (size_t i = 0; i < count; i++)
+
     if (pages[i].has_source && pages[i].source_visible &&
         n->page_map[pages[i].source_page] == SIZE_MAX)
       n->page_map[pages[i].source_page] = i;
@@ -494,6 +516,7 @@ static rmr_status navigation_collect(navigation* n, FPDF_DOCUMENT src,
       n->bytes += sizeof entry;
       stats->links_preserved++;
     }
+
     FPDF_ClosePage(page);
 
     if (status != RMR_OK) return status;
@@ -602,11 +625,12 @@ static rmr_status navigation_collect(navigation* n, FPDF_DOCUMENT src,
   return RMR_OK;
 }
 
+/* The state of a PDF composition: its builder, source and pages. */
 typedef struct {
-  rmr_pdf_builder* builder;
-  const rmr_pdf_page* pages;
-  const navigation* nav;
-  size_t next_link;
+  rmr_pdf_builder* builder;  /* The builder that assembles the PDF. */
+  const rmr_pdf_page* pages; /* The pages to compose. */
+  const navigation* nav;     /* The links and outline read from the source. */
+  size_t next_link;          /* Index of the next link to write. */
 } composer;
 
 /* rmr_linux_page_fn for the overlay: the page PDFium composed with the
@@ -620,6 +644,7 @@ static rmr_status compose_page(void* context, size_t page,
   uint32_t marks = 0;
   rmr_status s = RMR_OK;
   rmr_error builder = {0};
+
   if (count)
     s = rmr_pdf_builder_wrap(k->builder, (double)(float)p->sheet.width,
                              (double)(float)p->sheet.height, forms, count,
@@ -627,20 +652,25 @@ static rmr_status compose_page(void* context, size_t page,
 
   /* Links were collected page by page. */
   size_t first = k->next_link;
+
   while (k->next_link < k->nav->link_count &&
          k->nav->links[k->next_link].page == page)
     k->next_link++;
+
   /* A page without local links may have no link array to point into. */
   const rmr_pdf_local_link* links =
       k->next_link > first ? k->nav->links + first : nullptr;
+
   if (s == RMR_OK)
     s = rmr_pdf_builder_page(k->builder, page, extra.bytes, extra.size, 0, 0,
                              marks ? &marks : nullptr, marks ? 1 : 0, links,
                              k->next_link - first, &builder);
+
   free(extra.bytes);
   return s == RMR_OK ? s : rmr_linux_builder_error(e, s, &builder);
 }
 
+/* Overlays marks on the pages of a source PDF. */
 rmr_status rmr_linux_pdf_overlay_marks(
     const rmr_linux_pdf_source* source, const rmr_pdf_page* pages, size_t count,
     const rmr_pdf_marks* provider, const rmr_limits* given,
@@ -853,6 +883,7 @@ rmr_status rmr_linux_pdf_overlay_marks(
 
             free(uri);
           }
+
           FPDF_ClosePage(original);
         }
       }
@@ -924,7 +955,9 @@ rmr_status rmr_linux_pdf_overlay_marks(
   if (s == RMR_OK) {
     if (!output) *out = result;
     if (report) *report = stats;
+
   } else
+
     rmr_buffer_free(&result);
 
   return s == RMR_OK || reported
@@ -934,6 +967,7 @@ rmr_status rmr_linux_pdf_overlay_marks(
                    why.message[0] ? why.message : "PDF composition failed");
 }
 
+/* Overlays plans on the pages of a source PDF. */
 rmr_status rmr_linux_pdf_overlay(const rmr_linux_pdf_source* source,
                                  const rmr_pdf_page* pages, size_t count,
                                  const rmr_limits* limits, rmr_cancel_fn cancel,
@@ -944,6 +978,7 @@ rmr_status rmr_linux_pdf_overlay(const rmr_linux_pdf_source* source,
                                      e);
 }
 
+/* Overlays plans on the pages of a source PDF, with options. */
 rmr_status rmr_linux_pdf_overlay_with_options(
     const rmr_linux_pdf_source* source, const rmr_pdf_page* pages, size_t count,
     const rmr_limits* limits, const rmr_pdf_options* options,
@@ -954,10 +989,12 @@ rmr_status rmr_linux_pdf_overlay_with_options(
                                      e);
 }
 
+/* Returns the PDF bytes held by the source, valid until it is freed. */
 const uint8_t* rmr_linux_pdf_source_data(const rmr_linux_pdf_source* s) {
   return s->data.bytes;
 }
 
+/* Returns the number of PDF bytes held by the source. */
 size_t rmr_linux_pdf_source_length(const rmr_linux_pdf_source* s) {
   return s->data.size;
 }

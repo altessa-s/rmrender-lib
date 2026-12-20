@@ -15,6 +15,7 @@ static rmr_status fail(rmr_error* e, rmr_status s, size_t i,
     *e = (rmr_error){.code = s, .index = i};
     snprintf(e->message, sizeof e->message, "%s", message);
   }
+
   return s;
 }
 
@@ -157,7 +158,9 @@ rmr_status rmr_lines_content_bounds_with_text(const rm_page* page, double w,
               0);
     else if (edge == RMR_EDGE_UNCUT) {
       if (bottom < 0) include(&bounds, bounds.x, bottom - 25, 0);
+
     } else
+
       include(&bounds, bounds.x, bottom, 0);
   }
 
@@ -227,6 +230,7 @@ rmr_status rmr_lines_content_bounds_with_text(const rm_page* page, double w,
   return RMR_OK;
 }
 
+/* Measures the content bounds of a page for the given ink edge. */
 rmr_status rmr_lines_content_bounds(const rm_page* page, double w, double h,
                                     rmr_ink_edge edge, double margin,
                                     const rmr_limits* limits, rmr_rect* out,
@@ -234,10 +238,12 @@ rmr_status rmr_lines_content_bounds(const rm_page* page, double w, double h,
   if (page && (page->has_text || page->highlight_count))
     return fail(e, RMR_ERR_UNSUPPORTED, 0,
                 "text/highlights require bounds providers");
+
   return rmr_lines_content_bounds_with_text(page, w, h, edge, margin, nullptr,
                                             limits, out, e);
 }
 
+/* Builds the plan for a page with its content placed for the given ink edge. */
 rmr_status rmr_lines_page_plan(const rm_page* page, double w, double h,
                                rmr_ink_edge edge, double margin,
                                rmr_asset_resolve_fn resolve, void* context,
@@ -249,7 +255,9 @@ rmr_status rmr_lines_page_plan(const rm_page* page, double w, double h,
   rmr_rect viewport;
   rmr_status s =
       rmr_lines_content_bounds(page, w, h, edge, margin, limits, &viewport, e);
+
   if (s != RMR_OK) return s;
+
   return rmr_lines_scene_plan(page, viewport, resolve, context, raster, limits,
                               out, e);
 }

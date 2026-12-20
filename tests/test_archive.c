@@ -28,6 +28,9 @@
 #define DOC "11111111-1111-1111-1111-111111111111"
 #define PAGE "22222222-2222-2222-2222-222222222222"
 #define DEAD "33333333-3333-3333-3333-333333333333"
+/* Runs the archive cases against the sample archive given as argv[1], then
+ * packs a small document with a deleted page and checks which pages the archive
+ * keeps. */
 int main(int argc, char** argv) {
   CHECK(argc == 2);
   archive_page_limit();
@@ -115,7 +118,9 @@ int main(int argc, char** argv) {
   /* Failures keep the message of the check that tripped, including the
    * layout decoder's own, instead of a generic assembly failure. */
   char many[512] = "{\"pages\":[\"p\"";
+
   for (size_t i = 1; i < 100; i++) strcat(many, ",\"p\"");
+
   strcat(many, "]}");
   rmd_file many_file = {{name1, sizeof name1 - 1},
                         {(const uint8_t*)many, strlen(many)}};

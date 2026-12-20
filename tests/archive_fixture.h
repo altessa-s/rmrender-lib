@@ -33,14 +33,17 @@ static rmd_bytes stroked_page(size_t n, size_t m) {
   rm_draft_point* points = calloc(n * m, sizeof *points);
   rm_draft_stroke* strokes = calloc(n, sizeof *strokes);
   CHECK(points && strokes);
+
   for (size_t i = 0; i < n; i++) {
     for (size_t j = 0; j < m; j++)
       points[i * m + j] = rm_draft_point_make(
           (float)(-650 + 1300.0 * (double)j / (double)m),
           (float)(40 + 1800.0 * (double)i / (double)n + (j % 2 ? 12 : 0)));
+
     strokes[i] = rm_draft_stroke_make(RM_TOOL_BALLPOINT_2, RM_COLOR_BLACK,
                                       points + i * m, m);
   }
+
   rm_page_draft draft = {.author = {0x52, 0x4d, 0x52, 0x01},
                          .sheet = {1404, 1872, 1404, 1872},
                          .column = rm_draft_column_of(RM_COLUMN_MEDIUM),
@@ -57,11 +60,11 @@ static rmd_bytes stroked_page(size_t n, size_t m) {
 /* An in-memory archive: names and the .content are owned, page data is
  * borrowed. archive must outlive the documents opened from it. */
 typedef struct {
-  rmd_file* files;
-  char** names;
-  char* content;
-  size_t count;
-  rmd_archive archive;
+  rmd_file* files;     /* The files of the archive. */
+  char** names;        /* Their names. */
+  char* content;       /* The .content text. */
+  size_t count;        /* Number of files. */
+  rmd_archive archive; /* The archive that refers to the files above. */
 } built_archive;
 
 /* Append a file named name holding data to a. */
@@ -84,22 +87,28 @@ static void put_content(built_archive* a, const char* const* ids, size_t n,
   a->content = malloc(size);
   CHECK(a->content);
   size_t at = (size_t)snprintf(a->content, size, "{\"cPages\":{\"pages\":[");
+
   for (size_t i = 0; i < n + d; i++) {
     at += (size_t)snprintf(a->content + at, size - at, "%s{\"id\":\"%s\"%s",
                            i ? "," : "", i < n ? ids[i] : deleted[i - n],
                            i < n ? "" : ",\"deleted\":{\"value\":1}");
+
     if (i < n && template)
       at += (size_t)snprintf(a->content + at, size - at,
                              ",\"template\":{\"value\":\"%s\"}", template);
+
     at += (size_t)snprintf(a->content + at, size - at, "}");
   }
+
   at += (size_t)snprintf(a->content + at, size - at, "]}}");
   CHECK(at < size);
   put_file(a, CASE_DOC ".content", (rmd_bytes){(const uint8_t*)a->content, at});
 }
 
+/* Frees the names, files and content of a built archive. */
 static void archive_free(built_archive* a) {
   for (size_t i = 0; i < a->count; i++) free(a->names[i]);
+
   free(a->names);
   free(a->files);
   free(a->content);
@@ -113,7 +122,9 @@ static rmr_archive_document* open_archive(built_archive* a, bool recover) {
   rmr_error error = {0};
   rmr_status s = rmr_archive_document_create(&a->archive, CASE_DOC, recover,
                                              nullptr, &d, &error);
+
   if (s != RMR_OK) fprintf(stderr, "open: %s\n", error.message);
+
   OK(s);
   return d;
 }
@@ -159,6 +170,8 @@ static void archive_page_limit(void) {
 }
 
 #if RMLINES_VERSION_MAJOR > 1 || RMLINES_VERSION_MINOR >= 2
+/* Pins that a page block that needs a newer reader version is skipped without
+ * failing the document. */
 static void newer_block(void) {
   /* A v6 SceneInfo block requiring reader version 2. */
   static const uint8_t bytes[] = RM_HEADER "\0\0\0\0\0\2\2\x0d";
@@ -187,6 +200,7 @@ static void matching(void) {
   rmd_bytes ink = stroked_page(1, 4),
             empty = {(const uint8_t*)RM_HEADER, RM_HEADER_LENGTH};
   const char* listed[] = {"P"};
+
   for (int pass = 0; pass < 2; pass++) {
     built_archive a = {0};
     put_content(&a, listed, 1, nullptr, 0, nullptr);
@@ -225,17 +239,21 @@ static built_archive notebook(size_t n, rmd_bytes page, char (*ids)[40],
                               const char* template) {
   const char** listed = calloc(n, sizeof *listed);
   CHECK(listed);
+
   for (size_t i = 0; i < n; i++) {
     snprintf(ids[i], 40, "%08zx-0000-4000-8000-%012zx", i * 2654435761u % n, i);
     listed[i] = ids[i];
   }
+
   built_archive a = {0};
   put_content(&a, listed, n, nullptr, 0, template);
+
   for (size_t i = 0; i < n; i++) {
     char name[96];
     snprintf(name, sizeof name, CASE_DOC "/%s.rm", ids[i]);
     put_file(&a, name, page);
   }
+
   free(listed);
   return a;
 }
@@ -251,8 +269,10 @@ static void many_files(void) {
                ids, nullptr);
   rmr_archive_document* d = open_archive(&a, true);
   CHECK(rmr_archive_document_count(d) == PAGES);
+
   for (size_t i = 0; i < PAGES; i++)
     CHECK(!strcmp(rmr_archive_document_page(d, i)->id, ids[i]));
+
   CHECK(strokes_on(d, PAGES - 1) == 0);
   rmr_archive_document_free(d);
   archive_free(&a);
@@ -298,7 +318,9 @@ static rmr_buffer dense_pdf(size_t n, rmd_bytes data, const rmr_limits* limits,
   rmr_error error = {0};
   rmr_status s = DOCUMENT_PDF(d, &resources, nullptr, RMR_PAPER_A4, 0, limits,
                               nullptr, nullptr, &out, &report, &error);
+
   if (s != RMR_OK) fprintf(stderr, "dense PDF: %s\n", error.message);
+
   OK(s);
   CHECK(report.document_pages == n && report.rendered_pages == n);
   size_t pages = 0;
@@ -314,7 +336,9 @@ static rmr_buffer dense_pdf(size_t n, rmd_bytes data, const rmr_limits* limits,
  * document ID, written at fixed widths. */
 static void blank_volatile(rmr_buffer* b) {
   for (size_t i = 0; i + 3 < b->size; i++)
+
     if (!memcmp(b->bytes + i, "(D:", 3) || !memcmp(b->bytes + i, "/ID", 3))
+
       for (i += 3; i < b->size && b->bytes[i] != ')' && b->bytes[i] != ']'; i++)
         b->bytes[i] = '0';
 }
@@ -384,15 +408,19 @@ static void document_options(void) {
                                &options, nullptr, nullptr, &group, nullptr,
                                nullptr));
   rmr_buffer* outputs[] = {&plain, &unset, &mask, &group};
+
   for (size_t i = 0; i < 4; i++) blank_volatile(outputs[i]);
+
   CHECK(plain.size == unset.size && plain.size == mask.size &&
         !memcmp(plain.bytes, unset.bytes, plain.size) &&
         !memcmp(plain.bytes, mask.bytes, plain.size));
+
   if (GRAIN_GROUPS)
     CHECK(group.size > mask.size);
   else
     CHECK(group.size == mask.size &&
           !memcmp(group.bytes, mask.bytes, mask.size));
+
   for (size_t i = 0; i < 4; i++) rmr_buffer_free(outputs[i]);
 
   plans = 0;
@@ -412,23 +440,31 @@ static void document_options(void) {
  * than fail_after bytes would have arrived, and cancelling the export through
  * output_cancelled once cancel_after writes have been made. */
 typedef struct {
-  rmr_buffer bytes;
+  rmr_buffer bytes; /* The bytes received. */
+  /* Number of writes, writes after the failure, and the write after which to
+   * fail and to cancel. */
   size_t calls, after_failure, fail_after, cancel_after;
-  rmr_status fail_status;
-  bool failed;
-  size_t fail_call;
+  rmr_status fail_status; /* The status to fail with. */
+  bool failed;            /* Whether a write has failed. */
+  size_t fail_call;       /* The write at which to fail. */
 } received;
 
+/* Output callback that keeps the bytes, counts the writes after a failure and
+ * fails when asked to. */
 static rmr_status receive(void* context, const uint8_t* bytes, size_t size) {
   received* r = context;
   CHECK(bytes && size);
+
   if (r->failed) r->after_failure++;
+
   r->calls++;
+
   if ((r->fail_call && r->calls == r->fail_call) ||
       (r->fail_status != RMR_OK && r->bytes.size + size > r->fail_after)) {
     r->failed = true;
     return r->fail_status != RMR_OK ? r->fail_status : RMR_ERR_BACKEND;
   }
+
   uint8_t* grown = realloc(r->bytes.bytes, r->bytes.size + size);
   CHECK(grown);
   memcpy(grown + r->bytes.size, bytes, size);
@@ -436,11 +472,14 @@ static rmr_status receive(void* context, const uint8_t* bytes, size_t size) {
   return RMR_OK;
 }
 
+/* Cancel callback that returns true once cancel_after writes have arrived. */
 static bool output_cancelled(void* context) {
   const received* r = context;
   return r->cancel_after && r->calls >= r->cancel_after;
 }
 
+/* The ways a document is exported: from scratch, over its source PDF or
+ * recomposed from it. */
 typedef enum { FRESH, PRESERVING, RECOMPOSED } export_mode;
 
 /* d exported in mode into a buffer, or into r when r is given, under limits
@@ -460,6 +499,7 @@ static rmr_status export_pdf(const rmr_archive_document* d, export_mode mode,
                : DOCUMENT_PDF_RECOMPOSED_WITH_OPTIONS(
                      d, nullptr, nullptr, RMR_PAPER_A4, 0, limits, nullptr,
                      nullptr, nullptr, out, report, error);
+
   rmr_output output = {RMR_OUTPUT_ABI, sizeof output, receive, r};
   return mode == FRESH
              ? DOCUMENT_PDF_TO_OUTPUT(d, nullptr, nullptr, RMR_PAPER_A4, 0,
@@ -514,6 +554,7 @@ static void document_output(void) {
   size_t points[] = {0, whole.size / 2, whole.size - 1};
   rmr_status failures[] = {RMR_ERR_BACKEND, RMR_ERR_UNSUPPORTED,
                            RMR_ERR_OUT_OF_MEMORY};
+
   for (size_t i = 0; i < 3; i++) {
     received r = {.fail_after = points[i], .fail_status = failures[i]};
     rmr_error error = {0};
@@ -555,6 +596,7 @@ static void document_output(void) {
       {RMR_OUTPUT_ABI + 1, sizeof(rmr_output), receive, &r},
       {RMR_OUTPUT_ABI, offsetof(rmr_output, context), receive, &r},
       {RMR_OUTPUT_ABI, sizeof(rmr_output), nullptr, &r}};
+
   for (size_t i = 0; i < 4; i++) {
     CHECK(DOCUMENT_PDF_TO_OUTPUT(d, nullptr, nullptr, RMR_PAPER_A4, 0, nullptr,
                                  nullptr, nullptr, nullptr,
@@ -562,6 +604,7 @@ static void document_output(void) {
                                  &error) == RMR_ERR_INVALID_ARGUMENT);
     CHECK(!strcmp(error.message, "invalid PDF output"));
   }
+
   CHECK(!r.calls);
   rmr_archive_document_free(d);
   archive_free(&a);
@@ -585,8 +628,10 @@ static void document_output(void) {
   put_file(&a, CASE_DOC ".pdf", (rmd_bytes){(const uint8_t*)pdf.bytes, pdf.n});
   d = open_archive(&a, false);
   CHECK(rmr_archive_document_page(d, 1)->has_source);
+
   for (export_mode mode = FRESH; mode <= RECOMPOSED; mode++)
     CHECK(same_file(d, mode) >= 1);
+
   r = (received){.fail_after = pdf.n, .fail_status = RMR_ERR_BACKEND};
   CHECK(export_pdf(d, PRESERVING, nullptr, &r, nullptr, nullptr, &error) ==
         RMR_ERR_BACKEND);
@@ -599,11 +644,13 @@ static void document_output(void) {
 
 /* The unreadable pages an export told of, and with which status. */
 typedef struct {
-  size_t pages[4];
-  rmr_status statuses[4];
-  size_t count;
+  size_t pages[4];        /* The pages that were reported. */
+  rmr_status statuses[4]; /* The status reported for each. */
+  size_t count;           /* Number of reports. */
 } told;
 
+/* Progress callback that records which pages were reported unreadable and why,
+ * up to four. */
 static void note_unreadable(void* context, size_t page, rmr_status status) {
   told* t = context;
   CHECK(t->count < 4);
@@ -614,8 +661,11 @@ static void note_unreadable(void* context, size_t page, rmr_status status) {
 /* Whether b holds the bytes of s. */
 static bool holds(const rmr_buffer* b, const char* s) {
   size_t n = strlen(s);
+
   for (size_t i = 0; n <= b->size && i <= b->size - n; i++)
+
     if (!memcmp(b->bytes + i, s, n)) return true;
+
   return false;
 }
 
@@ -625,6 +675,7 @@ static bool holds(const rmr_buffer* b, const char* s) {
 static built_archive trio(rmd_bytes ink, rmd_bytes middle, const fixture* pdf) {
   const char* ids[] = {"A", "B", "C"};
   built_archive a = {0};
+
   if (pdf) {
     const char content[] =
         "{\"cPages\":{\"pages\":["
@@ -639,9 +690,12 @@ static built_archive trio(rmd_bytes ink, rmd_bytes middle, const fixture* pdf) {
   } else {
     put_content(&a, ids, 3, nullptr, 0, "Grid");
   }
+
   put_file(&a, CASE_DOC "/A.rm", ink);
+
   if (middle.size) put_file(&a, CASE_DOC "/B.rm", middle);
   if (!pdf) put_file(&a, CASE_DOC "/C.rm", ink);
+
   return a;
 }
 
@@ -655,10 +709,12 @@ static rmr_status unreadable_export(
   *templates = 0;
   rmr_page_resources resources = {.template = counted_template,
                                   .template_context = templates};
+
   if (svg)
     return DOCUMENT_SVG_WITH_OPTIONS(d, &resources, fonts, RMR_PAPER_A4, 0, 0,
                                      nullptr, options, nullptr, nullptr, svg,
                                      report, error);
+
   return mode == FRESH ? DOCUMENT_PDF_WITH_OPTIONS(
                              d, &resources, fonts, RMR_PAPER_A4, 0, nullptr,
                              options, nullptr, nullptr, out, report, error)
@@ -726,6 +782,7 @@ static void unreadable_pages(const char* fonts_directory) {
   CHECK(!out.bytes && error.code == RMR_ERR_BACKEND && error.index == 1 &&
         !strcmp(error.message,
                 "unreadable page 1 (B): RMLines could not parse it"));
+
   for (export_mode mode = FRESH; mode <= RECOMPOSED; mode++) {
     heard = (told){0};
     CHECK(unreadable_export(d, mode, fonts, &options, &templates, &out, nullptr,
@@ -733,6 +790,7 @@ static void unreadable_pages(const char* fonts_directory) {
     CHECK(!out.bytes && error.index == 1 && heard.count == 1 &&
           heard.pages[0] == 1 && heard.statuses[0] == RMR_ERR_BACKEND);
   }
+
   heard = (told){0};
   rmr_page_resources resources = {.template = counted_template,
                                   .template_context = &templates};
@@ -756,6 +814,7 @@ static void unreadable_pages(const char* fonts_directory) {
 
   /* BLANK: the file of the notebook without page 1's .rm, in every mode. */
   options.unreadable = RMR_UNREADABLE_BLANK;
+
   for (export_mode mode = FRESH; mode <= RECOMPOSED; mode++) {
     rmr_buffer blank = {0}, expected = {0};
     rmr_document_report report = {0};
@@ -781,6 +840,7 @@ static void unreadable_pages(const char* fonts_directory) {
   rmr_buffer blank = {0};
   OK(unreadable_export(without, FRESH, fonts, nullptr, &templates, &blank,
                        nullptr, nullptr, nullptr));
+
   for (export_mode mode = FRESH; mode <= RECOMPOSED; mode++) {
     rmr_buffer first = {0}, again = {0};
     heard = (told){0};
@@ -798,6 +858,7 @@ static void unreadable_pages(const char* fonts_directory) {
     rmr_buffer_free(&first);
     rmr_buffer_free(&again);
   }
+
   rmr_buffer_free(&blank);
 
   /* SVG: the label as outlines on page 1 alone; STRICT fails as PDF does. */
@@ -810,10 +871,12 @@ static void unreadable_pages(const char* fonts_directory) {
   OK(unreadable_export(d, FRESH, fonts, &options, &templates, nullptr,
                        &label_svg, nullptr, nullptr));
   CHECK(blank_svg.count == 3 && label_svg.count == 3 && heard.count == 1);
+
   for (size_t i = 0; i < 3; i += 2)
     CHECK(blank_svg.pages[i].size == label_svg.pages[i].size &&
           !memcmp(blank_svg.pages[i].bytes, label_svg.pages[i].bytes,
                   blank_svg.pages[i].size));
+
   CHECK(holds(&label_svg.pages[1], "#404040") &&
         holds(&label_svg.pages[1], "#f2f2f2") &&
         !holds(&blank_svg.pages[1], "#404040"));
@@ -845,15 +908,19 @@ static void unreadable_pages(const char* fonts_directory) {
   a = trio(ink, junk, &pdf);
   d = open_archive(&a, false);
   options.unreadable = RMR_UNREADABLE_PLACEHOLDER;
+
   for (export_mode mode = FRESH; mode <= RECOMPOSED; mode++) {
     rmr_buffer labelled = {0};
     OK(unreadable_export(d, mode, fonts, &options, &templates, &labelled,
                          nullptr, nullptr, nullptr));
     CHECK(holds(&labelled, "NotoSans"));
+
     if (mode == PRESERVING)
       CHECK(labelled.size > pdf.n && !memcmp(labelled.bytes, pdf.bytes, pdf.n));
+
     rmr_buffer_free(&labelled);
   }
+
   rmr_archive_document_free(d);
   archive_free(&a);
   FONTS_FREE(fonts);
@@ -864,42 +931,57 @@ static void unreadable_pages(const char* fonts_directory) {
  * only the settled prefix. Drawing can run ahead by the pipeline window. */
 static thread_local int progress_thread;
 
+/* What the progress and image callbacks saw during one export: thread, call
+ * counts, limits and output. */
 typedef struct {
-  const void* thread;
+  const void* thread; /* The thread the callbacks must run on. */
+  /* Progress calls, the total they reported and images resolved. */
   size_t calls, total, images;
-  const rmr_limits* limits;
-  received output;
-  rmr_buffer* pdf;
-  rmr_svg_pages* svg;
-  rmr_error error;
+  const rmr_limits* limits; /* The limits the export runs under. */
+  received output;          /* The output the export writes to. */
+  rmr_buffer* pdf;          /* The PDF buffer, when the export collects one. */
+  rmr_svg_pages* svg;       /* The SVG pages, when the export produces them. */
+  rmr_error error;          /* The error the export reported. */
+  /* Whether to fail an image, cancel at an image, whether the export was
+   * cancelled, and whether to cancel after the first progress report. */
   bool fail_image, cancel_image, cancelled, cancel_after_first;
-  bool image_failed;
+  bool image_failed; /* Whether an image failed. */
 } drawing_progress;
 
+/* Progress callback that checks the thread and the completed count and records
+ * the call. */
 static void note_progress(void* context, size_t completed, size_t total) {
   drawing_progress* p = context;
   CHECK(p->thread == &progress_thread);
   CHECK(!p->image_failed);
   CHECK(completed == p->calls && total == p->total);
+
   if (!completed) CHECK(!p->images);
+
   p->calls++;
+
   if (completed == 1 && p->cancel_after_first) p->cancelled = true;
 }
 
+/* Cancel callback that returns the cancelled flag of the drawing progress. */
 static bool drawing_cancelled(void* context) {
   return ((drawing_progress*)context)->cancelled;
 }
 
+/* Image resolver that checks the thread, counts the image and records the
+ * progress at that point. */
 static rmr_status progress_image(void* context, rm_str file,
                                  rmr_asset_view* out) {
   drawing_progress* p = context;
   CHECK(file.length && p->thread == &progress_thread);
   p->images++;
+
   if (p->images == 2) {
     if (p->fail_image || p->cancel_image) p->image_failed = true;
     if (p->fail_image) return RMR_ERR_BACKEND;
     if (p->cancel_image) p->cancelled = true;
   }
+
   *out = (rmr_asset_view){image_png, sizeof image_png};
   return RMR_OK;
 }
@@ -964,6 +1046,7 @@ static rmr_status progress_export(const rmr_archive_document* d, unsigned mode,
   rmr_svg_pages svg = {0};
   rmr_output output = {RMR_OUTPUT_ABI, sizeof output, receive, &p->output};
   rmr_status s;
+
   switch (mode) {
     case 0:
       s = DOCUMENT_PDF_WITH_OPTIONS(
@@ -1001,6 +1084,7 @@ static rmr_status progress_export(const rmr_archive_document* d, unsigned mode,
           d, &resources, nullptr, RMR_PAPER_A4, maximum, 0, p->limits, options,
           drawing_cancelled, p, &svg, nullptr, &p->error);
   }
+
   if (p->pdf) {
     *p->pdf = mode < 3 ? out : p->output.bytes;
     if (mode < 3)
@@ -1008,10 +1092,12 @@ static rmr_status progress_export(const rmr_archive_document* d, unsigned mode,
     else
       p->output.bytes = (rmr_buffer){0};
   }
+
   if (p->svg) {
     *p->svg = svg;
     svg = (rmr_svg_pages){0};
   }
+
   rmr_buffer_free(&out);
   rmr_svg_pages_free(&svg);
   rmr_buffer_free(&p->output.bytes);
@@ -1031,7 +1117,9 @@ static rmr_buffer progress_source(size_t n) {
   stream(&f, 4, "0 0 1 rg 0 0 200 200 re f\n");
   size_t xref = f.n;
   add(&f, "xref\n0 5\n0000000000 65535 f \n");
+
   for (size_t j = 1; j < 5; j++) add(&f, "%010zu 00000 n \n", f.offsets[j]);
+
   add(&f, "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n",
       xref);
   size_t* indices = calloc(n, sizeof *indices);
@@ -1052,13 +1140,17 @@ static built_archive progress_import(size_t n, rmd_bytes ink, char (*ids)[40],
   a.content = malloc(size);
   CHECK(a.content);
   size_t at = (size_t)snprintf(a.content, size, "{\"pages\":[");
+
   for (size_t j = 0; j < n; j++)
     at += (size_t)snprintf(a.content + at, size - at, "%s\"%s\"", j ? "," : "",
                            ids[j]);
+
   at +=
       (size_t)snprintf(a.content + at, size - at, "],\"redirectionPageMap\":[");
+
   for (size_t j = 0; j < n; j++)
     at += (size_t)snprintf(a.content + at, size - at, "%s%zu", j ? "," : "", j);
+
   at += (size_t)snprintf(a.content + at, size - at, "]}");
   CHECK(at < size);
   a.files[0].data = (rmd_bytes){(const uint8_t*)a.content, at};
@@ -1066,16 +1158,20 @@ static built_archive progress_import(size_t n, rmd_bytes ink, char (*ids)[40],
   return a;
 }
 
+/* Exports a 40-page document, more pages than the pipeline holds at once, and
+ * checks the progress reports. */
 static void document_progress_long(void) {
   /* workers() is capped at 8, so 40 exceeds both 2*workers+2 and 16. */
   enum { N = 40 };
   rmd_bytes ink = progress_page();
   char ids[N][40];
   rmr_buffer pdf = progress_source(N);
+
   for (unsigned imported = 0; imported < 2; imported++) {
     built_archive a = imported ? progress_import(N, ink, ids, &pdf)
                                : notebook(N, ink, ids, nullptr);
     rmr_archive_document* d = open_archive(&a, false);
+
     for (unsigned mode = 0; mode < 7; mode++) {
       drawing_progress p = {.thread = &progress_thread, .total = N};
       rmr_pdf_options options = rmr_pdf_options_default();
@@ -1094,14 +1190,19 @@ static void document_progress_long(void) {
       CHECK(progress_export(d, mode, 0, &options, &p) == RMR_ERR_CANCELLED);
       CHECK(p.calls >= 1 && p.calls <= 2 && p.images == 2);
     }
+
     rmr_archive_document_free(d);
     archive_free(&a);
   }
+
   /* Empty update pages behind pending ink must not jump its watermark. */
   built_archive a = progress_import(N, ink, ids, &pdf);
+
   for (size_t j = 2; j <= N; j += 2)
     a.files[j].data = (rmd_bytes){(const uint8_t*)RM_HEADER, RM_HEADER_LENGTH};
+
   rmr_archive_document* d = open_archive(&a, false);
+
   for (unsigned mode = 0; mode < 6; mode++) {
     drawing_progress p = {.thread = &progress_thread, .total = N};
     rmr_pdf_options options = rmr_pdf_options_default();
@@ -1110,6 +1211,7 @@ static void document_progress_long(void) {
     OK(progress_export(d, mode, 0, &options, &p));
     CHECK(p.calls == N + 1 && p.images == N / 2);
   }
+
   rmr_archive_document_free(d);
   archive_free(&a);
   rmr_buffer_free(&pdf);
@@ -1126,6 +1228,7 @@ static rmd_bytes progress_large_page(void) {
   rm_draft_stroke* strokes = calloc(STROKES, sizeof *strokes);
   CHECK(points && strokes);
   uint32_t seed = 123456789;
+
   for (size_t i = 0; i < POINTS * STROKES; i++) {
     seed = 1664525u * seed + 1013904223u;
     float x = (float)(seed & 0xffffff) / 16777216.0f * 1300 - 650;
@@ -1133,9 +1236,11 @@ static rmd_bytes progress_large_page(void) {
     float y = (float)(seed & 0xffffff) / 16777216.0f * 1800 + 30;
     points[i] = rm_draft_point_make(x, y);
   }
+
   for (size_t i = 0; i < STROKES; i++)
     strokes[i] = rm_draft_stroke_make(RM_TOOL_FINELINER_2, RM_COLOR_BLACK,
                                       points + i * POINTS, POINTS);
+
   rm_page_draft draft = {.author = {0x52, 0x4d, 0x52, 0x01},
                          .sheet = {1404, 1872, 1404, 1872},
                          .column = rm_draft_column_of(RM_COLUMN_MEDIUM),
@@ -1149,15 +1254,20 @@ static rmd_bytes progress_large_page(void) {
   return (rmd_bytes){bytes, size};
 }
 
+/* Exports three pages with the output failing at each write and checks that
+ * progress stops where the failure happened. */
 static void document_progress_sink_failures(void) {
   enum { N = 3 };
   rmd_bytes ink = progress_large_page();
   char ids[N][40];
   rmr_buffer pdf = progress_source(N);
   built_archive a = progress_import(N, ink, ids, &pdf);
+
   for (size_t j = 2; j <= N; j++)
     a.files[j].data = (rmd_bytes){(const uint8_t*)RM_HEADER, RM_HEADER_LENGTH};
+
   rmr_archive_document* d = open_archive(&a, false);
+
   for (unsigned mode = 3; mode < 6; mode++) {
     drawing_progress p = {.thread = &progress_thread, .total = N};
     rmr_pdf_options options = rmr_pdf_options_default();
@@ -1169,6 +1279,7 @@ static void document_progress_sink_failures(void) {
     CHECK(!strcmp(p.error.message, "PDF output write failed"));
     CHECK(p.calls == 1); /* highest reported = 0 < failing page 1 */
   }
+
   rmr_archive_document_free(d);
   archive_free(&a);
   rmr_buffer_free(&pdf);
@@ -1183,10 +1294,12 @@ static void document_progress_limit_failures(void) {
   rmd_bytes ink = stroked_page(40, 30);
   char ids[N][40];
   rmr_buffer pdf = progress_source(N);
+
   for (unsigned imported = 0; imported < 2; imported++) {
     built_archive a = imported ? progress_import(N, ink, ids, &pdf)
                                : notebook(N, ink, ids, nullptr);
     rmr_archive_document* d = open_archive(&a, false);
+
     for (unsigned mode = 0; mode < 6; mode++) {
       drawing_progress p = {.thread = &progress_thread, .total = N};
       rmr_pdf_options options = rmr_pdf_options_default();
@@ -1201,22 +1314,28 @@ static void document_progress_limit_failures(void) {
             !strcmp(p.error.message, "PDF input size limit"));
       CHECK(p.calls == 1); /* page 1's writer failed; it was never settled */
     }
+
     rmr_archive_document_free(d);
     archive_free(&a);
   }
+
   rmr_buffer_free(&pdf);
   rm_bytes_free((uint8_t*)(uintptr_t)ink.bytes);
 }
 
+/* Exports documents with and without an imported source PDF in every export
+ * mode and checks the progress reports. */
 static void document_progress(const char* fonts_directory) {
   rmd_bytes data = progress_page();
   char ids[3][40];
   fixture pdf = source(false);
+
   for (unsigned imported = 0; imported < 2; imported++) {
     built_archive a =
         imported ? trio(data, data, &pdf) : notebook(3, data, ids, nullptr);
     rmr_archive_document* d = open_archive(&a, false);
     size_t total = imported ? 2u : 3u;
+
     for (unsigned mode = 0; mode < 7; mode++) {
       rmr_buffer with_progress = {0}, without_progress = {0};
       rmr_svg_pages with_svg = {0}, without_svg = {0};
@@ -1236,16 +1355,19 @@ static void document_progress(const char* fonts_directory) {
       options.progress = nullptr;
       OK(progress_export(d, mode, 0, &options, &p));
       CHECK(!p.calls && p.images == total);
+
       if (mode < 6) {
         CHECK(with_progress.size &&
               same_bytes(&with_progress, &without_progress));
       } else {
         CHECK(with_svg.count == total && without_svg.count == total);
+
         for (size_t i = 0; i < total; i++)
           CHECK(with_svg.pages[i].size == without_svg.pages[i].size &&
                 !memcmp(with_svg.pages[i].bytes, without_svg.pages[i].bytes,
                         with_svg.pages[i].size));
       }
+
       rmr_buffer_free(&with_progress);
       rmr_buffer_free(&without_progress);
       rmr_svg_pages_free(&with_svg);
@@ -1287,14 +1409,17 @@ static void document_progress(const char* fonts_directory) {
       options.progress = note_progress;
       const size_t old_sizes[] = {offsetof(rmr_pdf_options, progress),
                                   offsetof(rmr_pdf_options, progress_context)};
+
       for (size_t i = 0; i < 2; i++) {
         p = (drawing_progress){.thread = &progress_thread};
         options.struct_size = old_sizes[i];
         OK(progress_export(d, mode, 0, &options, &p));
         CHECK(!p.calls && p.images == total);
       }
+
       options.struct_size = sizeof options;
       options.progress_context = &p;
+
       /* Also truncate a three-page notebook to two, preserving the exact
        * sequence and ending at the truncated total. */
       if (!imported) {
@@ -1302,8 +1427,10 @@ static void document_progress(const char* fonts_directory) {
         OK(progress_export(d, mode, total - 1, &options, &p));
         CHECK(p.calls == total && p.images == total - 1);
       }
+
       p = (drawing_progress){.thread = &progress_thread, .total = 1};
       rmr_status s = progress_export(d, mode, 1, &options, &p);
+
       if (imported && (mode == 1 || mode == 4)) {
         CHECK(s == RMR_ERR_UNSUPPORTED && p.calls == 1 && !p.images);
       } else {
@@ -1311,19 +1438,23 @@ static void document_progress(const char* fonts_directory) {
         CHECK(p.calls == 2 && p.images == 1);
       }
     }
+
     rmr_archive_document_free(d);
     archive_free(&a);
   }
+
   /* Empty notebooks, absent .rm files and source-only documents still have
    * output pages. Refusing a source reference never shrinks the total. */
   for (unsigned kind = 0; kind < 4; kind++) {
     built_archive a = {0};
     const char* listed[] = {"A", "B", "C"};
+
     if (kind < 2)
       put_content(&a, listed, kind ? 3 : 0, nullptr, 0, nullptr);
     else {
       put_file(&a, CASE_DOC ".pdf",
                (rmd_bytes){(const uint8_t*)pdf.bytes, pdf.n});
+
       if (kind == 3) {
         const char content[] =
             "{\"pages\":[\"A\",\"B\"],\"redirectionPageMap\":[0,99]}";
@@ -1333,14 +1464,17 @@ static void document_progress(const char* fonts_directory) {
                  (rmd_bytes){(const uint8_t*)a.content, strlen(content)});
       }
     }
+
     rmr_archive_document* d = open_archive(&a, false);
     size_t total = kind == 0 ? 1u : kind == 1 ? 3u : 2u;
+
     for (unsigned mode = 0; mode < 7; mode++) {
       drawing_progress p = {.thread = &progress_thread, .total = total};
       rmr_pdf_options options = rmr_pdf_options_default();
       options.progress = note_progress;
       options.progress_context = &p;
       rmr_status status = progress_export(d, mode, 0, &options, &p);
+
       if (kind == 3 && (mode == 1 || mode == 4))
         CHECK(status == RMR_ERR_UNSUPPORTED && p.calls == 2);
       else if (kind == 3 && (mode == 2 || mode == 5))
@@ -1349,8 +1483,10 @@ static void document_progress(const char* fonts_directory) {
         OK(status);
         CHECK(p.calls == total + 1);
       }
+
       CHECK(!p.images);
     }
+
     rmr_archive_document_free(d);
     archive_free(&a);
   }
@@ -1362,6 +1498,7 @@ static void document_progress(const char* fonts_directory) {
   rmd_bytes ink = stroked_page(1, 4);
   built_archive a = trio(ink, (rmd_bytes){(const uint8_t*)"bad", 3}, nullptr);
   rmr_archive_document* d = open_archive(&a, false);
+
   for (rmr_unreadable_policy policy = RMR_UNREADABLE_STRICT;
        policy <= RMR_UNREADABLE_PLACEHOLDER; policy++) {
     for (export_mode mode = FRESH; mode <= RECOMPOSED; mode++) {
@@ -1373,23 +1510,27 @@ static void document_progress(const char* fonts_directory) {
       size_t templates = 0;
       rmr_buffer out = {0};
       rmr_svg_pages svg = {0};
+
       for (unsigned is_svg = 0; is_svg < 2; is_svg++) {
         p.calls = 0;
         rmr_status status = unreadable_export(
             d, mode, fonts, &options, &templates, is_svg ? nullptr : &out,
             is_svg ? &svg : nullptr, nullptr, nullptr);
+
         if (policy == RMR_UNREADABLE_STRICT)
           CHECK(status == RMR_ERR_BACKEND && p.calls == 1);
         else {
           OK(status);
           CHECK(p.calls == 4);
         }
+
         rmr_buffer_free(&out);
         rmr_svg_pages_free(&svg);
         p.images = 0;
       }
     }
   }
+
   rmr_archive_document_free(d);
   archive_free(&a);
   FONTS_FREE(fonts);

@@ -8,6 +8,7 @@
 
 #ifndef PDF_NUMBER_REFERENCE_H
 #define PDF_NUMBER_REFERENCE_H
+/* The reference table of numbers and the PDF text they format to. */
 static const struct {
   double value;
   const char* text;

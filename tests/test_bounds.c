@@ -9,17 +9,22 @@
 #include <rmrender/apple.h>
 #endif
 
+/* Content bounds of a page on a 100x200 canvas for the given ink edge and
+ * margin. */
 static rmr_rect bounds(rm_page* p, rmr_ink_edge edge, double margin) {
   rmr_rect b;
   OK(rmr_lines_content_bounds(p, 100, 200, edge, margin, nullptr, &b, nullptr));
   return b;
 }
 
+/* Fails the test unless b matches the rectangle (x, y, w, h) within 1e-8. */
 static void equal(rmr_rect b, double x, double y, double w, double h) {
   CHECK(fabs(b.x - x) < 1e-8 && fabs(b.y - y) < 1e-8 &&
         fabs(b.width - w) < 1e-8 && fabs(b.height - h) < 1e-8);
 }
 
+/* Pins rmr_lines_content_bounds for an empty page and for strokes at each ink
+ * edge and margin. */
 int main(void) {
   rm_page page = {0};
   equal(bounds(&page, RMR_EDGE_RIBBON, 0), -50, 0, 100, 200);
@@ -169,6 +174,7 @@ int main(void) {
   CHECK(bitmap.width == 100 && bitmap.height == 200);
 
   for (size_t y = 0; y < bitmap.height; y++)
+
     for (size_t x = 0; x < bitmap.width; x++)
       CHECK(bitmap.pixels[y * bitmap.stride + x * 4 + 3] == 0);
 
@@ -195,6 +201,7 @@ int main(void) {
   CHECK(bitmap.pixels[1750 * bitmap.stride + 202 * 4 + 3] == 255);
 
   for (size_t y = 0; y < 1700; y++)
+
     for (size_t x = 0; x < bitmap.width; x++)
       CHECK(bitmap.pixels[y * bitmap.stride + x * 4 + 3] == 0);
 

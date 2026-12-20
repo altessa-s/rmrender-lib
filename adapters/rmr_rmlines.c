@@ -16,6 +16,7 @@ static rmr_status error(rmr_error* e, rmr_status s, size_t index,
     *e = (rmr_error){.code = s, .index = index};
     snprintf(e->message, sizeof e->message, "%s", message);
   }
+
   return s;
 }
 
@@ -24,6 +25,7 @@ static bool highlighter(rm_pen_tool t) {
   return t == RM_TOOL_HIGHLIGHTER_1 || t == RM_TOOL_HIGHLIGHTER_2;
 }
 
+/* Returns the line cap that the stroke's pen ends with. */
 static rmr_cap ending(const rm_stroke* s) {
   return highlighter(s->tool) ? RMR_CAP_BUTT : RMR_CAP_ROUND;
 }
@@ -82,6 +84,7 @@ static rmr_color palette(rm_pen_color c, bool darkens) {
   return colors[c];
 }
 
+/* Fills in the drawing style of a stroke: color, width, cap and blend. */
 rmr_status rmr_lines_style(const rm_stroke* s, rmr_stroke_style* out,
                            rmr_error* e) {
   if (!s || !out || (!s->points && s->point_count) ||
@@ -101,12 +104,15 @@ rmr_status rmr_lines_style(const rm_stroke* s, rmr_stroke_style* out,
 
   float sum = 0;
   bool varying = false;
+
   for (size_t i = 0; i < s->point_count; i++) {
     sum += rmr_drawn_width(s->tool, s->points[i]);
+
     if (s->points[i].width != s->points[0].width) varying = true;
   }
 
   if (s->tool == RM_TOOL_UNKNOWN) result.stroked = !varying;
+
   result.line_width = s->point_count
                           ? rmr_line_width((double)sum / (double)s->point_count)
                           : 0.7;
@@ -120,6 +126,7 @@ rmr_status rmr_lines_style(const rm_stroke* s, rmr_stroke_style* out,
     result.color.green = (double)((s->argb >> 8) & 255) / 255;
     result.color.blue = (double)(s->argb & 255) / 255;
     unsigned int alpha = s->argb >> 24;
+
     if (alpha) result.color.alpha = (double)alpha / 255;
   }
 
@@ -127,9 +134,11 @@ rmr_status rmr_lines_style(const rm_stroke* s, rmr_stroke_style* out,
   return RMR_OK;
 }
 
+/* Builds the filled outline path of a stroke under the given limits. */
 rmr_status rmr_lines_outline(const rm_stroke* s, const rmr_limits* given,
                              rmr_path* out, rmr_error* e) {
   rmr_limits l = given ? *given : rmr_limits_default();
+
   if (!s || !out || (!s->points && s->point_count))
     return error(e, RMR_ERR_INVALID_ARGUMENT, 0, "invalid stroke");
 
@@ -142,12 +151,15 @@ rmr_status rmr_lines_outline(const rm_stroke* s, const rmr_limits* given,
     rm_stroke_point p = s->points[0];
     rmr_sample sample = {{p.x, p.y}, rmr_line_width(p.width)};
     rmr_sample dot[] = {sample, sample};
+
     if (l.maximum_points == 1) l.maximum_points = 2;
+
     return rmr_outline(dot, 2, RMR_CAP_ROUND, RMR_JOIN_ROUND, &l, out, e);
   }
 
   rmr_sample* points =
       calloc(s->point_count ? s->point_count : 1, sizeof *points);
+
   if (!points)
     return error(e, RMR_ERR_OUT_OF_MEMORY, 0, "stroke allocation failed");
 
@@ -164,11 +176,13 @@ rmr_status rmr_lines_outline(const rm_stroke* s, const rmr_limits* given,
   return status;
 }
 
+/* Builds the mask of a stroke by sampling a unit raster along its points. */
 rmr_status rmr_lines_mask_with_raster(const rm_stroke* s,
                                       const rmr_unit_raster* raster,
                                       const rmr_limits* given, rmr_mask* out,
                                       rmr_error* e) {
   rmr_limits l = given ? *given : rmr_limits_default();
+
   if (!s || !out || (!s->points && s->point_count))
     return error(e, RMR_ERR_INVALID_ARGUMENT, 0, "invalid stroke");
 
@@ -189,6 +203,7 @@ rmr_status rmr_lines_mask_with_raster(const rm_stroke* s,
   }
 
   rmr_grain_point* points = calloc(s->point_count, sizeof *points);
+
   if (!points)
     return error(e, RMR_ERR_OUT_OF_MEMORY, 0, "grain points allocation failed");
 
@@ -202,25 +217,30 @@ rmr_status rmr_lines_mask_with_raster(const rm_stroke* s,
   l.maximum_plan_bytes -= s->point_count * sizeof *points;
   rmr_rect box;
   rmr_status status = rmr_grain_box(points, s->point_count, &l, &box, e);
+
   if (status == RMR_OK)
     status = rmr_grain_mask(points, s->point_count, grain(s->tool), box, raster,
                             &l, out, e);
+
   free(points);
   return status;
 }
 
+/* One erase stroke recorded with its position in the stroke order. */
 typedef struct {
-  size_t position;
-  rmr_rect bounds;
+  size_t position; /* Position of the eraser in the stroke order. */
+  rmr_rect bounds; /* Bounding box of the eraser's outline. */
 } erase_record;
 
 /* Bounding box of path's control/end points, or {0} if it is empty. */
 static rmr_rect path_box(rmr_path path) {
   double x0 = INFINITY, y0 = INFINITY, x1 = -INFINITY, y1 = -INFINITY;
+
   for (size_t i = 0; i < path.count; i++) {
     rmr_element v = path.elements[i];
     rmr_point p[] = {v.end, v.control1, v.control2};
     size_t n = v.kind == RMR_CLOSE ? 0 : v.kind == RMR_CURVE ? 3 : 1;
+
     for (size_t k = 0; k < n; k++) {
       x0 = fmin(x0, p[k].x);
       y0 = fmin(y0, p[k].y);
@@ -237,6 +257,7 @@ static rmr_rect path_box(rmr_path path) {
 static rmr_rect stroke_reach(const rm_stroke* s, rmr_cap cap) {
   double widest = 0, x0 = INFINITY, y0 = INFINITY, x1 = -INFINITY,
          y1 = -INFINITY;
+
   for (size_t i = 0; i < s->point_count; i++) {
     rm_stroke_point p = s->points[i];
     widest = fmax(widest, rmr_drawn_width(s->tool, p));
@@ -396,6 +417,7 @@ rmr_status rmr_lines_plan_with_raster(const rm_stroke* strokes, size_t count,
         paths[i].elements[j] =
             (rmr_element){.kind = j ? RMR_LINE : RMR_MOVE,
                           .end = {s->points[j].x, s->points[j].y}};
+
     } else {
       rmr_limits remaining = l;
       remaining.maximum_plan_bytes -= used_bytes;
@@ -447,6 +469,7 @@ rmr_status rmr_lines_plan_with_raster(const rm_stroke* strokes, size_t count,
     size_t erase_count = 0, reference_count = 0, work = 0;
 
     for (size_t i = 0; i < count; i++)
+
       if (rmr_path_eraser(strokes[i].tool)) {
         if (paths[i].count)
           erasers[erase_count++] = (erase_record){i, path_box(paths[i])};
@@ -459,6 +482,7 @@ rmr_status rmr_lines_plan_with_raster(const rm_stroke* strokes, size_t count,
 
     for (size_t i = 0; i < count && status == RMR_OK; i++) {
       if (!draws[i].path.count) continue;
+
       while (first < erase_count && erasers[first].position <= i) first++;
 
       for (size_t k = first; k < erase_count; k++) {
@@ -494,6 +518,7 @@ rmr_status rmr_lines_plan_with_raster(const rm_stroke* strokes, size_t count,
           first = 0;
 
           for (size_t i = 0; i < count; i++)
+
             if (draws[i].eraser_count) {
               draws[i].erasers = cuts + at;
 
@@ -501,6 +526,7 @@ rmr_status rmr_lines_plan_with_raster(const rm_stroke* strokes, size_t count,
                 first++;
 
               for (size_t k = first; k < erase_count; k++)
+
                 if (intersects(reaches[i], erasers[k].bounds)) {
                   rmr_path p = paths[erasers[k].position];
                   cuts[at++] = (rmr_path_view){p.elements, p.count};
@@ -531,11 +557,13 @@ rmr_status rmr_lines_plan_with_raster(const rm_stroke* strokes, size_t count,
   return status;
 }
 
+/* Builds the mask of a stroke from the default unit raster. */
 rmr_status rmr_lines_mask(const rm_stroke* stroke, const rmr_limits* limits,
                           rmr_mask* out, rmr_error* error) {
   return rmr_lines_mask_with_raster(stroke, nullptr, limits, out, error);
 }
 
+/* Builds the plan that draws every stroke inside the viewport. */
 rmr_status rmr_lines_plan(const rm_stroke* strokes, size_t count,
                           rmr_rect viewport, const rmr_limits* limits,
                           rmr_plan** out, rmr_error* error) {

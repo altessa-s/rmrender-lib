@@ -29,6 +29,8 @@
 #define layout_free rmr_linux_layout_free
 #endif
 
+/* Text samples in Latin ligatures, accents, Arabic, Devanagari and other
+ * scripts whose line layout is recorded. */
 static const char* samples[] = {"office ffi affine",
                                 "é ä ô é ä",
                                 "مرحبا بالعالم مرحبا بالعالم",
@@ -40,23 +42,31 @@ static const char* samples[] = {"office ffi affine",
                                 "one\ntwo\nthree",
                                 "one   two  three",
                                 "日本語 日本語 日本語"};
+/* Column widths in which each sample is laid out. */
 static const double columns[] = {40, 100, 200, 500};
 
+/* One recorded line: its text range, start and end x, baseline and caret
+ * offsets at both ends. */
 typedef struct {
-  size_t from, to;
+  size_t from, to; /* Text range of the line. */
+  /* Start and end x of the line and its baseline. */
   double start, end, baseline;
+  /* Caret offsets at the beginning and the end of the line. */
   rmr_caret_offsets begin, finish;
 } line_reference;
 
+/* The recorded lines of one sample in one column, up to 32. */
 typedef struct {
-  size_t count;
-  line_reference lines[32];
+  size_t count;             /* Number of lines. */
+  line_reference lines[32]; /* The lines. */
 } layout_reference;
 
 #if !defined(__APPLE__) || defined(RMR_TEST_CAIRO)
 #include "text_layout_reference.h"
 #endif
 
+/* Lays out every sample in every column and compares the lines with the Apple
+ * reference, or prints the table with --dump. */
 int main(int argc, char** argv) {
   CHECK(argc == 2 || (argc == 3 && strcmp(argv[2], "--dump") == 0));
   bool dump = argc == 3;
@@ -71,6 +81,7 @@ int main(int argc, char** argv) {
   OK(create(argv[1], nullptr, &fonts, nullptr));
 
   for (size_t sample = 0; sample < 11; sample++)
+
     for (size_t column = 0; column < 4; column++) {
       rm_paragraph p = {.text = {samples[sample], strlen(samples[sample])}};
       rm_text_block block = {.paragraphs = &p,
@@ -108,12 +119,14 @@ int main(int argc, char** argv) {
                          ref.baseline,       ref.begin.at_index,
                          ref.begin.at_start, ref.finish.at_index,
                          ref.finish.at_start};
+
         for (size_t field = 0; field < 7; field++) {
           if (fabs(got[field] - want[field]) >= .02)
             fprintf(
                 stderr,
                 "layout %zu/%zu line %zu field %zu: Apple %.9f Linux %.9f\n",
                 sample, column, i, field, want[field], got[field]);
+
           CHECK(fabs(got[field] - want[field]) < .02);
         }
 #endif
@@ -125,6 +138,7 @@ int main(int argc, char** argv) {
       }
 
       if (dump) printf("}},\n");
+
       layout_free(layout);
     }
 

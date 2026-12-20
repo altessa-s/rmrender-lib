@@ -13,6 +13,7 @@
 
 /* Older RMLines headers predate the masked eraser wire value. */
 static constexpr rm_pen_tool rmr_masked_eraser = (rm_pen_tool)22;
+/* Reports whether the tool erases whole paths rather than painting. */
 static inline bool rmr_path_eraser(rm_pen_tool tool) {
   return tool == RM_TOOL_ERASER || tool == rmr_masked_eraser;
 }
@@ -29,6 +30,7 @@ static inline bool rmr_valid_point(rm_stroke_point p, double limit) {
  * since real taps as short as 0.01 px were visible. */
 static inline bool rmr_coincident(const rm_stroke* s) {
   for (size_t i = 1; i < s->point_count; i++)
+
     if (s->points[i].x != s->points[0].x || s->points[i].y != s->points[0].y)
       return false;
 

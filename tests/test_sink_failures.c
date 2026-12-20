@@ -77,8 +77,12 @@
 #pragma GCC diagnostic pop
 #include "../backends/common/rmr_pdf_output.h"
 
+/* Name of the export that is running, printed in failure messages. */
 static const char* current = "";
+/* Index of the injected failure that is running, printed in failure messages.
+ */
 static size_t current_k;
+/* Error that the export under test reported last. */
 static rmr_error last_error;
 
 #define EXPECT(x)                                                           \
@@ -96,20 +100,26 @@ static rmr_error last_error;
 /* The output's refusal is a status these exports never produce themselves
  * here, so returning it proves the refusal passed through unchanged. */
 constexpr rmr_status REFUSED = RMR_ERR_UNSUPPORTED;
+/* Value of fail_call or fail_byte for an output that never fails. */
 constexpr size_t NEVER = SIZE_MAX;
 
 /* An output keeping what it is given and refusing its fail_call-th write, or
  * the write that would take it past fail_byte bytes. */
 typedef struct {
-  uint8_t* bytes;
+  uint8_t* bytes; /* The bytes received. */
+  /* Length, allocated size, writes seen, the write at which to fail, the byte
+   * count at which to fail and writes seen after the refusal. */
   size_t size, capacity, calls, fail_call, fail_byte, after_refusal;
   size_t* ends; /* the size after each accepted write */
   size_t ends_capacity;
-  bool refused;
+  bool refused; /* Whether the sink has refused a write. */
 } sink;
 
+/* Grows an array to at least needed items of the given width, doubling it, and
+ * returns the new block or NULL when allocation fails. */
 static void* grow(void* data, size_t* capacity, size_t needed, size_t width) {
   if (needed <= *capacity) return data;
+
   size_t larger = needed * 2;
   void* grown = realloc(data, larger * width);
   EXPECT(grown);
@@ -117,19 +127,25 @@ static void* grow(void* data, size_t* capacity, size_t needed, size_t width) {
   return grown;
 }
 
+/* Output callback that keeps the bytes and returns an error on the fail_call-th
+ * write or past fail_byte bytes. */
 static rmr_status collect(void* context, const uint8_t* data, size_t size) {
   sink* s = context;
   EXPECT(data && size);
+
   if (s->refused) {
     s->after_refusal++;
     return REFUSED;
   }
+
   s->calls++;
+
   if (s->calls == s->fail_call ||
       (s->fail_byte != NEVER && size > s->fail_byte - s->size)) {
     s->refused = true;
     return REFUSED;
   }
+
   s->ends = grow(s->ends, &s->ends_capacity, s->calls, sizeof *s->ends);
   s->bytes = grow(s->bytes, &s->capacity, s->size + size, 1);
   memcpy(s->bytes + s->size, data, size);
@@ -138,10 +154,12 @@ static rmr_status collect(void* context, const uint8_t* data, size_t size) {
   return RMR_OK;
 }
 
+/* Returns a sink that keeps everything and never fails. */
 static sink fresh(void) {
   return (sink){.fail_call = NEVER, .fail_byte = NEVER};
 }
 
+/* Frees what the sink kept and makes it a sink that never fails. */
 static void reset(sink* s) {
   free(s->bytes);
   free(s->ends);
@@ -150,18 +168,19 @@ static void reset(sink* s) {
 
 /* A document exported in one mode. */
 typedef struct {
-  const char* name;
-  rmr_archive_document* d;
-  const FONTS* fonts;
-  export_mode mode;
-  bool label; /* draws the placeholder of an unreadable page */
+  const char* name;        /* Name of the subject. */
+  rmr_archive_document* d; /* The document it exports. */
+  const FONTS* fonts;      /* The fonts it uses. */
+  export_mode mode;        /* The export mode. */
+  bool label;              /* draws the placeholder of an unreadable page */
 } subject;
 
 /* Counts cancellation polls and asks to stop at poll `at`. */
 typedef struct {
-  size_t polls, at;
+  size_t polls, at; /* Polls so far and the poll from which to cancel. */
 } poller;
 
+/* Cancel callback that returns true from the at-th poll on. */
 static bool poll_cancel(void* context) {
   poller* p = context;
   return ++p->polls >= p->at;
@@ -180,6 +199,7 @@ static rmr_status export(const subject* x, bool via_output,
   rmr_cancel_fn cancel = p ? poll_cancel : nullptr;
   rmr_error e = {0};
   rmr_status status;
+
   if (via_output) {
     rmr_output output = {RMR_OUTPUT_ABI, sizeof output, collect, s};
     status = x->mode == FRESH
@@ -206,6 +226,7 @@ static rmr_status export(const subject* x, bool via_output,
                  : DOCUMENT_PDF_RECOMPOSED_WITH_OPTIONS(
                        x->d, &resources, x->fonts, RMR_PAPER_A4, 0, limits,
                        &options, cancel, p, &out, nullptr, &e);
+
     if (status != RMR_OK)
       EXPECT(!out.bytes && !out.size);
     else {
@@ -214,6 +235,7 @@ static rmr_status export(const subject* x, bool via_output,
       s->size = s->capacity = out.size;
     }
   }
+
   EXPECT(status == RMR_OK || (e.code == status && e.message[0]));
   last_error = e;
   return status;
@@ -227,9 +249,12 @@ static bool same(sink* a, sink* b) {
   return x.size == y.size && !memcmp(x.bytes, y.bytes, x.size);
 }
 
+/* Reports whether message equals one of the count strings in list. */
 static bool one_of(const char* message, const char* const* list, size_t count) {
   for (size_t i = 0; i < count; i++)
+
     if (!strcmp(message, list[i])) return true;
+
   return false;
 }
 
@@ -258,28 +283,39 @@ static const char* const cancel_causes[] = {
 };
 
 #if defined(__SANITIZE_ADDRESS__)
+/* The build runs under a sanitizer, so the sweeps use fewer failure points. */
 constexpr bool SANITIZED = true;
 #elif defined(__has_feature)
 #if __has_feature(address_sanitizer)
+/* The build runs under AddressSanitizer, so the sweeps use fewer failure
+ * points. */
 constexpr bool SANITIZED = true;
 #else
+/* The build runs under no sanitizer, so the sweeps cover more failure points.
+ */
 constexpr bool SANITIZED = false;
 #endif
 #else
+/* The build runs under no sanitizer, so the sweeps cover more failure points.
+ */
 constexpr bool SANITIZED = false;
 #endif
 
+/* A growing list of failure points to try. */
 typedef struct {
-  size_t* items;
-  size_t count, capacity;
+  size_t* items;          /* The values. */
+  size_t count, capacity; /* Number of values and allocated size. */
 } values;
 
+/* Appends value to the list unless it lies beyond full + 1. */
 static void add_value(values* v, size_t value, size_t full) {
   if (value > full + 1) return;
+
   v->items = grow(v->items, &v->capacity, v->count + 1, sizeof *v->items);
   v->items[v->count++] = value;
 }
 
+/* qsort comparator that orders size_t values ascending. */
 static int ascending(const void* a, const void* b) {
   size_t x = *(const size_t*)a, y = *(const size_t*)b;
   return (x > y) - (x < y);
@@ -295,28 +331,38 @@ static values positions(const sink* clean, bool exhaustive) {
   values v = {0};
   size_t full = clean->size, dense = SANITIZED ? 8 : 16,
          between = SANITIZED ? 2 : 4;
+
   for (size_t k = 0; k <= full + 1; k++)
+
     if (exhaustive || k <= dense || k + 2 >= full) add_value(&v, k, full);
+
   if (!exhaustive) {
     for (size_t b = 4096; b <= full + 1; b += 4096) {
       add_value(&v, b - 1, full);
       add_value(&v, b + 1, full);
     }
+
     for (size_t j = 0; j < clean->calls; j++) {
       add_value(&v, clean->ends[j] - 1, full);
       add_value(&v, clean->ends[j] + 1, full);
     }
+
     for (size_t i = 1; i < between; i++)
       add_value(&v, full * i / between, full);
   }
+
   qsort(v.items, v.count, sizeof *v.items, ascending);
   size_t kept = 0;
+
   for (size_t i = 0; i < v.count; i++)
+
     if (!kept || v.items[kept - 1] != v.items[i]) v.items[kept++] = v.items[i];
+
   v.count = kept;
   return v;
 }
 
+/* How many export sweeps have run, reported at the end. */
 static size_t exports;
 
 /* A clean export after a failure is the clean file. */
@@ -345,6 +391,9 @@ static double seconds(void) {
   return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
 }
 
+/* Runs the subject in fresh, preserving and recomposed mode, failing each
+ * write, allocation or cancel poll in turn, and checks that every failure ends
+ * in a clean error with no partial output. */
 static void sweep(const subject* x, bool exhaustive) {
   static const char* const modes[] = {"fresh", "preserving", "recomposed"};
   char title[96], name[128];
@@ -361,10 +410,12 @@ static void sweep(const subject* x, bool exhaustive) {
   values tried = positions(&streamed, exhaustive);
   /* The last position below the full size, and the last at most it. */
   size_t below = 0, within = 0;
+
   for (size_t i = 0; i < tried.count; i++) {
     if (tried.items[i] < full) below = i;
     if (tried.items[i] <= full) within = i;
   }
+
   char seen[sizeof last_error.message];
 
   for (int via = 0; via < 2; via++) {
@@ -372,6 +423,7 @@ static void sweep(const subject* x, bool exhaustive) {
              via ? "output" : "buffer");
     current = name;
     seen[0] = 0;
+
     for (size_t i = 0; i < tried.count; i++) {
       size_t limit = current_k = tried.items[i];
       rmr_limits limits = rmr_limits_default();
@@ -379,11 +431,13 @@ static void sweep(const subject* x, bool exhaustive) {
       sink s = fresh();
       rmr_status status = export(x, via, &limits, &s, nullptr);
       exports++;
+
       if (limit < full) {
         EXPECT(status == RMR_ERR_LIMIT);
         EXPECT(one_of(last_error.message, limit_causes,
                       sizeof limit_causes / sizeof *limit_causes));
         EXPECT(!s.refused);
+
         if (x->label && !via) {
           /* The label and the pages around it fail on different threads;
            * the same call fails the same way whichever gets there first. */
@@ -394,9 +448,12 @@ static void sweep(const subject* x, bool exhaustive) {
           exports++;
           reset(&again);
         }
+
         reset(&s);
+
         if (clean_due(seen, exhaustive, i == below))
           expect_clean(x, via, &clean);
+
       } else {
         EXPECT(status == RMR_OK && same(&s, &clean));
         reset(&s);
@@ -407,6 +464,7 @@ static void sweep(const subject* x, bool exhaustive) {
   /* The output refusing each write in turn, then each byte. */
   snprintf(name, sizeof name, "%s, refused write", title);
   current = name;
+
   for (size_t k = 1; k <= streamed.calls; k++) {
     current_k = k;
     sink s = fresh();
@@ -418,25 +476,33 @@ static void sweep(const subject* x, bool exhaustive) {
     reset(&s);
     expect_clean(x, true, &clean);
   }
+
   snprintf(name, sizeof name, "%s, refused byte", title);
   seen[0] = 0;
+
   for (size_t i = 0; i < tried.count; i++) {
     size_t k = current_k = tried.items[i];
+
     if (!k) continue;
+
     sink s = fresh();
     s.fail_byte = k - 1;
     rmr_status status = export(x, true, nullptr, &s, nullptr);
     exports++;
+
     if (k > full) {
       EXPECT(status == RMR_OK && same(&s, &clean));
       reset(&s);
       continue;
     }
+
     EXPECT(status == REFUSED && s.refused && !s.after_refusal && s.size < k);
     EXPECT(!strcmp(last_error.message, "PDF output write failed"));
     reset(&s);
+
     if (clean_due(seen, exhaustive, i == within)) expect_clean(x, true, &clean);
   }
+
   printf("%-34s %6zu bytes %3zu writes %4zu positions %5zu exports %6.2f s\n",
          title, full, streamed.calls, tried.count, exports - before,
          seconds() - started);
@@ -453,7 +519,9 @@ static void sweep(const subject* x, bool exhaustive) {
  * also the collection of its destinations. */
 static void causes(const subject* tools, const subject* imported) {
   current = "causes";
+
   for (size_t limit = 0; limit <= 20; limit++)
+
     for (int via = 0; via < 2; via++) {
       current_k = limit;
       rmr_limits limits = rmr_limits_default();
@@ -475,19 +543,23 @@ static void causes(const subject* tools, const subject* imported) {
   }
 
   bool collection = false;
+
   for (size_t at = 1;; at++) {
     current_k = at;
     poller p = {.at = at};
     sink s = fresh();
     rmr_status status = export(imported, true, nullptr, &s, &p);
     reset(&s);
+
     if (status == RMR_OK) break;
+
     EXPECT(status == RMR_ERR_CANCELLED);
     EXPECT(one_of(last_error.message, cancel_causes,
                   sizeof cancel_causes / sizeof *cancel_causes));
     collection |= !strcmp(last_error.message, "PDF collection cancelled");
     EXPECT(at < 100000);
   }
+
   EXPECT(collection);
   printf("causes: limits 0 to 20, refused writes and cancellation\n");
 }
@@ -495,16 +567,22 @@ static void causes(const subject* tools, const subject* imported) {
 /* A template resolver that fails its fail_at-th call, the export's own
  * failure, noting how many writes the output had taken by then. */
 typedef struct {
+  /* Calls so far, the call at which to fail and the writes the sink then still
+   * accepts. */
   size_t calls, fail_at, writes_then;
-  const sink* out;
+  const sink* out; /* The sink the resolver observes. */
 } failing_resolver;
 
+/* Template resolver that fails the call the failing_resolver says should fail
+ * and otherwise resolves normally. */
 static rmr_status failing_template(void* context, rm_str name,
                                    const rmr_template** out) {
   failing_resolver* r = context;
   (void)name;
+
   *out = nullptr;
   if (++r->calls != r->fail_at) return RMR_OK;
+
   r->writes_then = r->out->calls;
   return RMR_ERR_BACKEND;
 }
@@ -559,6 +637,7 @@ static void quiet_after_failure(void) {
                             nullptr));
   EXPECT(clean.calls >= pages && s.calls > 1);
   reset(&s);
+
   for (size_t run = 0; run < RUNS; run++) {
     current_k = run;
     failing_resolver r = {.fail_at = clean.calls, .out = &s};
@@ -570,6 +649,7 @@ static void quiet_after_failure(void) {
     EXPECT(r.calls == r.fail_at && s.calls == r.writes_then && e.message[0]);
     reset(&s);
   }
+
   rmr_archive_document_free(d);
   archive_free(&a);
   free(ids);
@@ -604,13 +684,16 @@ static rmd_bytes every_tool(void) {
   rm_draft_point* points = calloc(N * M, sizeof *points);
   rm_draft_stroke* strokes = calloc(N, sizeof *strokes);
   EXPECT(points && strokes);
+
   for (size_t i = 0; i < N; i++) {
     for (size_t j = 0; j < M; j++)
       points[i * M + j] = rm_draft_point_make(
           (float)(-600 + 1200.0 * (double)j / M),
           (float)(60 + 95.0 * (double)i + (j % 2 ? 25 : 0)));
+
     strokes[i] = rm_draft_stroke_make(
         tools[i], i % 3 ? RM_COLOR_BLACK : RM_COLOR_BLUE, points + i * M, M);
+
     // rmlines-lib refuses pen colours on highlighters and the shader.
     if (tools[i] == RM_TOOL_SHADER) {
       strokes[i].color = RM_COLOR_HIGHLIGHT;
@@ -620,6 +703,7 @@ static rmd_bytes every_tool(void) {
       strokes[i].color = RM_COLOR_YELLOW;
     }
   }
+
   rm_page_draft draft = {.author = {0x52, 0x4d, 0x52, 0x01},
                          .sheet = {1404, 1872, 1404, 1872},
                          .column = rm_draft_column_of(RM_COLUMN_MEDIUM),
@@ -633,6 +717,8 @@ static rmd_bytes every_tool(void) {
   return (rmd_bytes){bytes, size};
 }
 
+/* Creates the fonts from argv[1], builds sample archives and runs the failure
+ * sweeps, over every failure point when argv[2] is "exhaustive". */
 int main(int argc, char** argv) {
   CHECK(argc == 2 || argc == 3);
   bool exhaustive = argc == 3 && !strcmp(argv[2], "exhaustive");
@@ -657,10 +743,12 @@ int main(int argc, char** argv) {
   quiet_after_failure();
   sweep(&tools, exhaustive);
   sweep(&unreadable, exhaustive);
+
   for (export_mode mode = FRESH; mode <= RECOMPOSED; mode++) {
     imported.mode = mode;
     sweep(&imported, exhaustive);
   }
+
   printf("%zu exports in %.1f s%s\n", exports, seconds() - started,
          exhaustive ? " (every value)" : "");
 

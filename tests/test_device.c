@@ -93,6 +93,7 @@ static bool crosses(rmr_buffer pdf, int i, const char* device) {
   double mass[5] = {0}, sx[5] = {0}, sy[5] = {0};
 
   for (int y = 0; y < height; y++)
+
     for (int x = 0; x < width; x++) {
       const uint8_t* p = pixels + 4 * (y * width + x);
       double weight = p[1] - fmax(p[0], p[2]);
@@ -199,7 +200,9 @@ static bool leaves_ink(const rm_stroke* s) {
   bool ink = false;
 
   for (size_t y = 0; y < bitmap.height; y++)
+
     for (size_t x = 0; x < bitmap.width; x++)
+
       if (bitmap.pixels[y * bitmap.stride + x * 4 + 3]) ink = true;
 
   rmr_bitmap_free(&bitmap);
@@ -286,7 +289,9 @@ static bool pen_grid(void) {
       bool ink = false;
 
       for (size_t y = (size_t)ceil(cy - dy); y < (size_t)(cy + dy); y++)
+
         for (size_t x = (size_t)ceil(cx - dx); x < (size_t)(cx + dx); x++)
+
           if (bitmap.pixels[y * bitmap.stride + x * 4 + 3]) ink = true;
 
       if (ink != (col == 2)) {
@@ -398,6 +403,9 @@ static bool crop_test(const char* crop, bool fallback) {
   return green;
 }
 
+/* Overlays the Paper Pro, Move and Pure captures on the geometry pages and
+ * checks the crosses, then runs the highlighter tap, pen tap, pen grid and crop
+ * box cases. */
 int main(void) {
   rmr_buffer pdf = read_file("pdf-geometry.pdf");
   native(pdf_source)* source = nullptr;

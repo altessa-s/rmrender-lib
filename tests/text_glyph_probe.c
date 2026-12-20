@@ -17,17 +17,23 @@
 #define free_fonts rmr_linux_fonts_free
 #endif
 
+/* Where one glyph sits: its index in the text, its glyph id and its x and y
+ * origin. */
 typedef struct {
+  /* The index of the glyph in the text and its glyph id. */
   unsigned index, glyph;
-  double x, y;
+  double x, y; /* The glyph origin. */
 } glyph_origin;
 
+/* The recorded width and glyph origins of one case at one size and style. */
 typedef struct {
-  double width;
-  size_t count;
-  glyph_origin glyphs[64];
+  double width;            /* The width of the text. */
+  size_t count;            /* Number of glyphs recorded. */
+  glyph_origin glyphs[64]; /* The glyph origins. */
 } glyph_case_reference;
 
+/* The texts, with their script and metric sample, whose glyph origins are
+ * recorded. */
 static const struct {
   const char* text;
   int script;
@@ -46,6 +52,8 @@ static const struct {
 #include "text_glyph_reference.h"
 #endif
 
+/* Shapes a sample at the size and style, stores up to 64 glyph origins and the
+ * width, and returns the glyph count. */
 static size_t capture(Fonts* fonts, size_t sample_index, double size, bool bold,
                       bool italic, glyph_origin out[64], double* width) {
   const char* sample = glyph_cases[sample_index].text;
@@ -72,6 +80,7 @@ static size_t capture(Fonts* fonts, size_t sample_index, double size, bool bold,
         rmr_ct_kern(CFStringGetCharacterAtIndex(string, i), RMR_FACE_SANS, bold,
                     italic, glyph_cases[sample_index].script) *
         size;
+
     if (kern != 0) {
       CFNumberRef value = CFNumberCreate(nullptr, kCFNumberDoubleType, &kern);
       CHECK(value);
@@ -86,9 +95,11 @@ static size_t capture(Fonts* fonts, size_t sample_index, double size, bool bold,
   *width = CTLineGetTypographicBounds(line, nullptr, nullptr, nullptr);
 
   CFArrayRef runs = CTLineGetGlyphRuns(line);
+
   for (CFIndex r = 0; r < CFArrayGetCount(runs); r++) {
     CTRunRef run = CFArrayGetValueAtIndex(runs, r);
     CGAffineTransform matrix = CTRunGetTextMatrix(run);
+
     for (CFIndex i = 0; i < CTRunGetGlyphCount(run); i++) {
       CGGlyph glyph;
       CFIndex index;
@@ -127,6 +138,7 @@ static size_t capture(Fonts* fonts, size_t sample_index, double size, bool bold,
 
   for (GSList* r = line->runs; r; r = r->next) {
     PangoGlyphItem* run = r->data;
+
     for (int i = 0; i < run->glyphs->num_glyphs; i++) {
       PangoGlyphInfo g = run->glyphs->glyphs[i];
       int offset = run->item->offset + run->glyphs->log_clusters[i];
@@ -146,6 +158,8 @@ static size_t capture(Fonts* fonts, size_t sample_index, double size, bool bold,
   return count;
 }
 
+/* Compares the glyph origins of every case with the Apple reference, or prints
+ * the table with --dump. */
 int main(int argc, char** argv) {
   CHECK(argc == 2 || (argc == 3 && strcmp(argv[2], "--dump") == 0));
   bool dump = argc == 3;
@@ -169,8 +183,11 @@ int main(int argc, char** argv) {
 
   for (size_t sample = 0; sample < sizeof glyph_cases / sizeof *glyph_cases;
        sample++)
+
     for (size_t size = 0; size < 4; size++)
+
       for (unsigned bold = 0; bold < 2; bold++)
+
         for (unsigned italic = 0; italic < 2; italic++) {
           /* Fresh font maps exercise named instances on their first use. */
           Fonts* fonts = nullptr;
@@ -193,9 +210,11 @@ int main(int argc, char** argv) {
           size_t at = ((sample * 4 + size) * 2 + bold) * 2 + italic;
           const glyph_case_reference* reference = &apple_glyph_cases[at];
           CHECK(count == reference->count);
+
           if (fabs(width - reference->width) >= .02)
             fprintf(stderr, "case %zu width: Apple %.9f Linux %.9f\n", at,
                     reference->width, width);
+
           CHECK(fabs(width - reference->width) < .02);
           double tolerance = sample == 0 ? .01 : .015;
 #endif
@@ -206,6 +225,7 @@ int main(int argc, char** argv) {
 #if !defined(__APPLE__) || defined(RMR_TEST_CAIRO)
             glyph_origin expected = reference->glyphs[i];
             CHECK(glyphs[i].glyph == expected.glyph);
+
             /* Shapers can assign different character indices inside a cluster;
              * this test compares visual glyph origins, not caret mappings. */
             if (sample == 0) CHECK(glyphs[i].index == expected.index);
@@ -214,6 +234,7 @@ int main(int argc, char** argv) {
               fprintf(stderr,
                       "case %zu glyph %zu: Apple %.9f %.9f Linux %.9f %.9f\n",
                       at, i, expected.x, expected.y, glyphs[i].x, glyphs[i].y);
+
             CHECK(fabs(glyphs[i].x - expected.x) < tolerance);
             CHECK(fabs(glyphs[i].y - expected.y) < tolerance);
 #endif
@@ -223,6 +244,7 @@ int main(int argc, char** argv) {
           }
 
           if (dump) printf("}},\n");
+
           free_fonts(fonts);
         }
 

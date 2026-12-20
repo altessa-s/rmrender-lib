@@ -12,7 +12,9 @@
 /* Whether path holds only ASCII bytes. */
 static bool ascii(const char* path) {
   for (const char* c = path; *c; c++)
+
     if ((unsigned char)*c >= 0x80) return false;
+
   return true;
 }
 
@@ -36,32 +38,36 @@ static size_t entries(const char* directory) {
   GDir* dir = g_dir_open(directory, 0, nullptr);
   CHECK(dir);
   size_t count = 0;
+
   while (g_dir_read_name(dir)) count++;
+
   g_dir_close(dir);
   return count;
 }
 
+/* How many threads write to the cache at once and how many rounds they repeat.
+ */
 enum { WRITERS = 8, ROUNDS = 4 };
 
 /* Writers released together to cache the same bytes in one directory. */
 typedef struct {
-  GMutex lock;
-  GCond start;
-  int waiting;
-  const char* directory;
-  const uint8_t* bytes;
-  size_t size;
+  GMutex lock;           /* Lock that guards the counter. */
+  GCond start;           /* Signalled when every writer has arrived. */
+  int waiting;           /* Number of writers waiting. */
+  const char* directory; /* The cache directory. */
+  const uint8_t* bytes;  /* The bytes every writer caches. */
+  size_t size;           /* Length of the bytes. */
 } race;
 
 /* One writer's result: the path, whether it then read back the expected
  * bytes, why not, and the file's identity right after. */
 typedef struct {
-  race* race;
-  const uint8_t* expected;
-  char* path;
-  bool intact;
-  char failure[256];
-  uint64_t inode;
+  race* race;              /* The race the writer takes part in. */
+  const uint8_t* expected; /* The bytes the cached file must hold. */
+  char* path;              /* The path the writer got. */
+  bool intact;             /* Whether the file held the expected bytes. */
+  char failure[256];       /* The message describing a failure. */
+  uint64_t inode;          /* The inode of the file. */
 } writer;
 
 /* Waits for every writer, caches the bytes and reads the file straight back,
@@ -71,24 +77,33 @@ static void* cache_concurrently(void* data) {
   writer* w = data;
   race* r = w->race;
   g_mutex_lock(&r->lock);
+
   if (++r->waiting == WRITERS) g_cond_broadcast(&r->start);
+
   while (r->waiting < WRITERS) g_cond_wait(&r->start, &r->lock);
+
   g_mutex_unlock(&r->lock);
 
   GError* error = nullptr;
   w->path = rmr_font_cache_file(r->directory, r->bytes, r->size, &error);
   GStatBuf status;
+
   if (w->path && g_stat(w->path, &status) == 0)
     w->inode = (uint64_t)status.st_ino;
+
   char* contents = nullptr;
   gsize length = 0;
+
   if (w->path && g_file_get_contents(w->path, &contents, &length, &error)) {
     w->intact = length == r->size && !memcmp(contents, w->expected, r->size);
+
     if (!w->intact)
       snprintf(w->failure, sizeof w->failure, "read %zu other bytes",
                (size_t)length);
   }
+
   if (error) snprintf(w->failure, sizeof w->failure, "%s", error->message);
+
   g_clear_error(&error);
   g_free(contents);
   return nullptr;
@@ -105,24 +120,31 @@ static void race_writers(const char* directory, const uint8_t* bytes,
   g_cond_init(&r.start);
   writer writers[WRITERS];
   GThread* threads[WRITERS];
+
   for (int i = 0; i < WRITERS; i++) {
     writers[i] = (writer){.race = &r, .expected = expected};
     threads[i] = g_thread_new("font-cache", cache_concurrently, &writers[i]);
   }
+
   for (int i = 0; i < WRITERS; i++) g_thread_join(threads[i]);
 
   GStatBuf status;
   CHECK(writers[0].path && g_stat(writers[0].path, &status) == 0);
+
   for (int i = 0; i < WRITERS; i++) {
     if (!writers[i].path || !writers[i].intact)
       fprintf(stderr, "writer %d: %s\n", i, writers[i].failure);
+
     CHECK(writers[i].path && !strcmp(writers[i].path, writers[0].path));
     CHECK(writers[i].intact);
     CHECK(writers[i].inode == (uint64_t)status.st_ino);
   }
+
   CHECK(holds(writers[0].path, expected, size));
   CHECK(entries(directory) == 1);
+
   for (int i = 0; i < WRITERS; i++) g_free(writers[i].path);
+
   g_cond_clear(&r.start);
   g_mutex_clear(&r.lock);
 }
@@ -133,6 +155,7 @@ static void concurrency(const char* root) {
   size_t size = 1 << 20;
   uint8_t* bytes = g_malloc(size);
   uint8_t* other = g_malloc(size);
+
   for (size_t i = 0; i < size; i++) {
     bytes[i] = (uint8_t)(i * 31 + (i >> 11));
     other[i] = (uint8_t)~bytes[i];
@@ -157,10 +180,13 @@ static void concurrency(const char* root) {
     g_free(cache);
     g_free(directory);
   }
+
   g_free(other);
   g_free(bytes);
 }
 
+/* Pins the font cache directory and file helpers, including writers that race
+ * on the same bytes. */
 int main(void) {
   char* root = g_dir_make_tmp("rmr-font-cache-XXXXXX", nullptr);
   CHECK(root);
@@ -170,7 +196,9 @@ int main(void) {
   char* cache = rmr_font_cache_directory(fonts);
   CHECK(cache && ascii(cache));
   CHECK(g_file_test(fonts, G_FILE_TEST_IS_DIR));
+
   if (ascii(fonts)) CHECK(!strcmp(cache, fonts));
+
   CHECK(!rmr_font_cache_directory(nullptr));
 
   /* Windows may have an ASCII alias for a non-ASCII directory; elsewhere the
@@ -187,8 +215,11 @@ int main(void) {
   g_free(alias);
 
   uint8_t first[4096], second[1000], other[4096];
+
   for (size_t i = 0; i < sizeof first; i++) first[i] = (uint8_t)(i * 7 + 1);
+
   for (size_t i = 0; i < sizeof second; i++) second[i] = (uint8_t)(i ^ 0x5A);
+
   memset(other, 0xEE, sizeof other);
 
   /* The file is named by the SHA-256 of its bytes. */

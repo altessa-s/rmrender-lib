@@ -17,6 +17,8 @@
 #include "image_fixture.h"
 #include "pdf_fixture.h"
 
+/* Opens bytes as a Core Graphics PDF document, or null when it cannot be read.
+ */
 static CGPDFDocumentRef document(const uint8_t* bytes, size_t n) {
   CFDataRef data = CFDataCreate(nullptr, bytes, (CFIndex)n);
   assert(data);
@@ -29,6 +31,8 @@ static CGPDFDocumentRef document(const uint8_t* bytes, size_t n) {
   return doc;
 }
 
+/* Asserts that the two pages, form fields, signature and other original objects
+ * are still in the document after an update. */
 static void preserved(CGPDFDocumentRef doc) {
   assert(CGPDFDocumentGetNumberOfPages(doc) == 2);
   CGPDFDictionaryRef cat = CGPDFDocumentGetCatalog(doc), form, field, sig,
@@ -59,6 +63,7 @@ static void preserved(CGPDFDocumentRef doc) {
   assert(CGPDFPageGetRotationAngle(CGPDFDocumentGetPage(doc, 2)) == 90);
 }
 
+/* Builds the plan of a red rectangle that the update overlays. */
 static rmr_plan* plan(void) {
   rmr_element path[] = {{.kind = RMR_MOVE, .end = {-50, 50}},
                         {.kind = RMR_LINE, .end = {50, 50}},
@@ -105,11 +110,14 @@ static rmr_plan* plan(void) {
   return p;
 }
 
+/* Cancel callback that reports cancellation on its first poll. */
 static bool cancelled(void* ctx) {
   (void)ctx;
   return true;
 }
 
+/* Rasterizes the page to 200 by 200 pixels and checks the pixels of the
+ * overlay. */
 static void pixels(CGPDFDocumentRef doc, size_t index) {
   uint8_t bytes[200 * 200 * 4];
   memset(bytes, 0, sizeof bytes);
@@ -131,6 +139,7 @@ static void pixels(CGPDFDocumentRef doc, size_t index) {
   assert(bytes[corner + 2] > 240 && bytes[corner] < 20);
 }
 
+/* Rasterizes the page to 200 by 200 RGBA pixels in bytes. */
 static void raster(CGPDFDocumentRef doc, size_t page, uint8_t* bytes) {
   memset(bytes, 0, 200 * 200 * 4);
   CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
@@ -147,6 +156,8 @@ static void raster(CGPDFDocumentRef doc, size_t page, uint8_t* bytes) {
   CGContextRelease(cg);
 }
 
+/* Asserts that the pages of an incremental update rasterize the same as a fresh
+ * overlay of the same source. */
 static void compare_fresh(const rmr_apple_pdf_source* source,
                           const rmr_pdf_page* pages, CGPDFDocumentRef actual) {
   rmr_buffer pdf = {0};
@@ -161,11 +172,15 @@ static void compare_fresh(const rmr_apple_pdf_source* source,
     raster(actual, page, a);
     raster(expected, page, b);
     size_t different = 0;
+
     for (size_t i = 0; i < 200 * 200 * 4; i++)
+
       if (abs((int)a[i] - (int)b[i]) > 3) different++;
+
     if (different)
       fprintf(stderr, "page %zu: %zu raster channels differ\n", page,
               different);
+
     assert(different <
            100); /* PDF font rasterisation/AA can round at a boundary. */
   }
@@ -205,23 +220,30 @@ static bool same_pixels(const rmr_buffer* a, const rmr_buffer* b) {
   CGPDFDocumentRef x = document(a->bytes, a->size),
                    y = document(b->bytes, b->size);
   size_t differing = 0;
+
   for (double scale = 1; scale <= 7; scale *= 2.5) {
     size_t side = 0, other = 0;
     uint8_t *p = render(x, 1, scale, &side), *q = render(y, 1, scale, &other);
     assert(side == other);
+
     for (size_t i = 0; i < side * side * 4; i += 4)
       differing += memcmp(p + i, q + i, 4) != 0;
+
     free(p);
     free(q);
   }
+
   if (differing) fprintf(stderr, "%zu pixels differ\n", differing);
+
   CGPDFDocumentRelease(x);
   CGPDFDocumentRelease(y);
   return !differing;
 }
 
+/* Dictionary callback that counts the entries whose key starts with "RMR". */
 static void count_form(const char* key, CGPDFObjectRef value, void* info) {
   (void)value;
+
   if (!strncmp(key, "RMR", 3)) ++*(size_t*)info;
 }
 
@@ -230,11 +252,13 @@ static size_t overlay_forms(const rmr_buffer* pdf) {
   CGPDFDocumentRef doc = document(pdf->bytes, pdf->size);
   CGPDFDictionaryRef resources, objects;
   size_t count = 0;
+
   if (CGPDFDictionaryGetDictionary(
           CGPDFPageGetDictionary(CGPDFDocumentGetPage(doc, 1)), "Resources",
           &resources) &&
       CGPDFDictionaryGetDictionary(resources, "XObject", &objects))
     CGPDFDictionaryApplyFunction(objects, count_form, &count);
+
   CGPDFDocumentRelease(doc);
   return count;
 }
@@ -266,6 +290,7 @@ static void update_both(const fixture* f, const rmr_apple_pdf_source* src,
                         const rmr_plan* marks, rmr_buffer* updated,
                         rmr_buffer* reference) {
   rmr_pdf_page pages[2];
+
   for (size_t i = 0; i < 2; i++)
     pages[i] = (rmr_pdf_page){.marks = marks,
                               .sheet = {200, 200, {1, 0, 0, -1, 100, 200}},
@@ -273,10 +298,13 @@ static void update_both(const fixture* f, const rmr_apple_pdf_source* src,
                               .source_page = i,
                               .has_source = true,
                               .source_visible = true};
+
   rmr_error error = {0};
   rmr_status s = rmr_apple_pdf_incremental(src, pages, 2, nullptr, nullptr,
                                            nullptr, updated, nullptr, &error);
+
   if (s != RMR_OK) fprintf(stderr, "%s\n", error.message);
+
   assert(s == RMR_OK);
 
   rmr_buffer native = {0};
@@ -353,9 +381,12 @@ static rmr_buffer blank_source(size_t count) {
   offsets[2] = n;
   n += (size_t)snprintf(bytes + n, capacity - n,
                         "2 0 obj\n<< /Type /Pages /Count %zu /Kids [", count);
+
   for (size_t i = 0; i < count; i++)
     n += (size_t)snprintf(bytes + n, capacity - n, "%zu 0 R ", i + 3);
+
   n += (size_t)snprintf(bytes + n, capacity - n, "] >>\nendobj\n");
+
   for (size_t i = 0; i < count; i++) {
     offsets[i + 3] = n;
     n += (size_t)snprintf(bytes + n, capacity - n,
@@ -363,12 +394,15 @@ static rmr_buffer blank_source(size_t count) {
                           "[0 0 200 200] >>\nendobj\n",
                           i + 3);
   }
+
   size_t x = n;
   n += (size_t)snprintf(bytes + n, capacity - n,
                         "xref\n0 %zu\n0000000000 65535 f \n", count + 3);
+
   for (size_t i = 1; i < count + 3; i++)
     n += (size_t)snprintf(bytes + n, capacity - n, "%010zu 00000 n \n",
                           offsets[i]);
+
   n += (size_t)snprintf(bytes + n, capacity - n,
                         "trailer\n<< /Size %zu /Root 1 0 R >>\nstartxref\n%zu\n"
                         "%%%%EOF\n",
@@ -385,8 +419,10 @@ static rmr_plan* grain_marks(size_t page) {
   static uint8_t bits[MASKS][32];
   static rmr_element paths[MASKS][5];
   rmr_draw draws[MASKS];
+
   for (size_t i = 0; i < MASKS; i++) {
     for (size_t k = 0; k < 32; k++) bits[i][k] = (uint8_t)(i * 31 + k * 7);
+
     bits[i][0] = (uint8_t)i;
     bits[i][1] = (uint8_t)(i >> 8);
     bits[i][2] = (uint8_t)page;
@@ -402,6 +438,7 @@ static rmr_plan* grain_marks(size_t page) {
                           .color = {0.2, 0.2, 0.6, 1},
                           .mask = {bits[i], 16, 16, 2, {x, y, 5, 16}}};
   }
+
   rmr_plan* p = nullptr;
   assert(rmr_plan_create(draws, MASKS, (rmr_rect){-100, 0, 200, 200}, nullptr,
                          &p, nullptr) == RMR_OK);
@@ -418,7 +455,9 @@ static void streamed_overlays(void) {
                                      nullptr) == RMR_OK);
   rmr_plan* marks[PAGES];
   rmr_pdf_page pages[PAGES];
+
   for (size_t i = 0; i < PAGES; i++) marks[i] = grain_marks(i);
+
   for (size_t i = 0; i < PAGES; i++)
     pages[i] = (rmr_pdf_page){.marks = marks[i],
                               .sheet = {200, 200, {1, 0, 0, -1, 100, 200}},
@@ -426,6 +465,7 @@ static void streamed_overlays(void) {
                               .source_page = i,
                               .has_source = true,
                               .source_visible = true};
+
   rmr_buffer one = {0}, all = {0};
   rmr_error error = {0};
   assert(rmr_apple_pdf_incremental(src, pages, 1, nullptr, nullptr, nullptr,
@@ -433,13 +473,16 @@ static void streamed_overlays(void) {
                                    &error) == RMR_ERR_UNSUPPORTED);
   rmr_limits limits = rmr_limits_default();
   limits.maximum_plan_bytes = 2 << 20;
+
   for (int fresh = 0; fresh < 2; fresh++) {
     rmr_status s =
         fresh ? rmr_apple_pdf_recompose(src, pages, PAGES, &limits, nullptr,
                                         nullptr, &all, &error)
               : rmr_apple_pdf_incremental(src, pages, PAGES, &limits, nullptr,
                                           nullptr, &all, nullptr, &error);
+
     if (s != RMR_OK) fprintf(stderr, "%s\n", error.message);
+
     assert(s == RMR_OK);
     /* Together the overlays are more than the budget. */
     assert(all.size - pdf.size > limits.maximum_plan_bytes);
@@ -450,10 +493,13 @@ static void streamed_overlays(void) {
   }
 
   for (size_t i = 0; i < PAGES; i++) rmr_plan_free(marks[i]);
+
   rmr_apple_pdf_source_free(src);
   rmr_buffer_free(&pdf);
 }
 
+/* Reads the PDF in input, applies an incremental update and writes the result
+ * to output, for the signature verification script. */
 static int update_file(const char* input, const char* output) {
   FILE* f = fopen(input, "rb");
   assert(f);
@@ -480,7 +526,9 @@ static int update_file(const char* input, const char* output) {
   rmr_status status =
       rmr_pdf_incremental(data, (size_t)length, &o, 1, nullptr, nullptr,
                           nullptr, &out, nullptr, &error);
+
   if (status != RMR_OK) fprintf(stderr, "%s\n", error.message);
+
   assert(status == RMR_OK);
 
   f = fopen(output, "wb");
@@ -499,8 +547,12 @@ static int update_file(const char* input, const char* output) {
   return 0;
 }
 
+/* Pins incremental PDF updates: the original objects and signature stay intact,
+ * the overlay renders like a fresh one, and cancellation and errors are
+ * reported. With two arguments it updates a file instead. */
 int main(int argc, char** argv) {
   if (argc == 3) return update_file(argv[1], argv[2]);
+
   assert(argc == 1);
 
   fixture f = source(false);
@@ -513,6 +565,7 @@ int main(int argc, char** argv) {
                                      &error) == RMR_OK);
 
   rmr_pdf_page pages[2];
+
   for (size_t i = 0; i < 2; i++)
     pages[i] = (rmr_pdf_page){.marks = p,
                               .sheet = {200, 200, {1, 0, 0, -1, 100, 200}},
@@ -523,7 +576,9 @@ int main(int argc, char** argv) {
 
   rmr_status s = rmr_apple_pdf_incremental(src, pages, 2, nullptr, nullptr,
                                            nullptr, &result, &report, &error);
+
   if (s != RMR_OK) fprintf(stderr, "%d: %s\n", (int)s, error.message);
+
   assert(s == RMR_OK);
 
   assert(result.size > f.n && !memcmp(result.bytes, f.bytes, f.n));
@@ -547,6 +602,7 @@ int main(int argc, char** argv) {
   doc = document(recomposed.bytes, recomposed.size);
   assert(CGPDFDocumentGetNumberOfPages(doc) == 3);
   assert(CGPDFPageGetRotationAngle(CGPDFDocumentGetPage(doc, 1)) == 90);
+
   for (size_t i = 2; i <= 3; i++) {
     CGPDFArrayRef annotations;
     assert(CGPDFDictionaryGetArray(
@@ -650,6 +706,7 @@ int main(int argc, char** argv) {
     rmr_status st =
         rmr_pdf_incremental((uint8_t*)f.bytes, i, nullptr, 0, nullptr, nullptr,
                             nullptr, &copy, nullptr, &error);
+
     if (st == RMR_OK) rmr_buffer_free(&copy);
   }
 
@@ -659,7 +716,9 @@ int main(int argc, char** argv) {
     rmr_status st =
         rmr_pdf_incremental((uint8_t*)f.bytes, f.n, nullptr, 0, nullptr,
                             nullptr, nullptr, &copy, nullptr, &error);
+
     if (st == RMR_OK) rmr_buffer_free(&copy);
+
     f.bytes[i] = old;
   }
 

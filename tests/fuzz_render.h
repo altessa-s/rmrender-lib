@@ -11,10 +11,10 @@
  * mode, a .rm page rendered as a bitmap, a PDF or an SVG, or an .rmdoc
  * archive exported as a PDF or as SVG pages. */
 typedef enum {
-  FUZZ_PDF,
-  FUZZ_PAGE,
-  FUZZ_ARCHIVE,
-  FUZZ_OPERATIONS
+  FUZZ_PDF,       /* A PDF input. */
+  FUZZ_PAGE,      /* A page input. */
+  FUZZ_ARCHIVE,   /* An archive input. */
+  FUZZ_OPERATIONS /* The number of operations. */
 } fuzz_operation;
 
 /* Inputs above the nightly -max_len are ignored rather than parsed, so a
@@ -31,6 +31,8 @@ uint32_t fuzz_selector(const uint8_t* data, size_t size);
 int fuzz_render(const uint8_t* data, size_t size, fuzz_operation operation,
                 uint32_t rest);
 
+/* The libFuzzer entry point: runs one input through the renderer. */
 int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size);
+/* The libFuzzer initialization hook. */
 int LLVMFuzzerInitialize(int* argc, char*** argv);
 #endif

@@ -7,11 +7,15 @@
 
 #include "test.h"
 
+/* PDF scanner callback that counts the text operators. */
 static void text_operator(CGPDFScannerRef scanner, void* info) {
   (void)scanner;
   ++*(size_t*)info;
 }
 
+/* Draws labels in Latin, Cyrillic, Arabic, Hebrew, Japanese, emoji and
+ * combining text, plus an empty one, through the Core Text provider and counts
+ * the text operators in the PDF. */
 int main(void) {
   rmr_text_provider provider = rmr_apple_text_provider();
   const char* labels[] = {"Sunday", "Линия", "مرحبا",     "שלום",
@@ -36,8 +40,11 @@ int main(void) {
                         nullptr));
     rmr_rect box = rmr_plan_bounds(p);
     size_t ink = 0;
+
     for (size_t y = 0; y < b.height; y++)
+
       for (size_t x = 0; x < b.width; x++)
+
         if (b.pixels[y * b.stride + x * 4 + 3]) {
           ink++;
           CHECK((double)x - 64 >= floor(box.x) - 1 &&
@@ -45,6 +52,7 @@ int main(void) {
           CHECK((double)y >= floor(box.y) - 1 &&
                 (double)y <= ceil(box.y + box.height) + 1);
         }
+
     CHECK(*labels[i] ? ink > 0 : ink == 0);
 
     if (i == 0) {
@@ -82,7 +90,9 @@ int main(void) {
       CHECK(cg);
       CGContextDrawPDFPage(cg, page);
       size_t pdf_ink = 0;
+
       for (size_t j = 3; j < sizeof pixels; j += 4) pdf_ink += pixels[j] != 0;
+
       CHECK(pdf_ink > 100);
       CGContextRelease(cg);
       CGColorSpaceRelease(space);

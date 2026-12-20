@@ -15,8 +15,11 @@
 #include "../src/rmr_pdf_edit.h"
 #include "test.h"
 
+/* State of the xorshift generator that supplies the test values, fixed so runs
+ * repeat. */
 static uint64_t state = 0x243f6a8885a308d3u;
 
+/* Advances the xorshift generator and returns its next 64-bit value. */
 static uint64_t next(void) {
   state ^= state << 13;
   state ^= state >> 7;
@@ -24,6 +27,7 @@ static uint64_t next(void) {
   return state;
 }
 
+/* Returns a double drawn uniformly from [low, high). */
 static double uniform(double low, double high) {
   return low + (high - low) * (double)(next() >> 11) / 9007199254740992.0;
 }
@@ -51,6 +55,7 @@ static void numbers(void) {
   enum { COUNT = 20000 };
   double* values = malloc(COUNT * sizeof *values);
   CHECK(values);
+
   for (size_t i = 0; i < COUNT; i++) {
     switch (i % 4) {
       case 0:
@@ -74,6 +79,7 @@ static void numbers(void) {
   CGContextRef cg = CGPDFContextCreate(consumer, &box, nullptr);
   CGDataConsumerRelease(consumer);
   CGPDFContextBeginPage(cg, nullptr);
+
   for (size_t i = 0; i < COUNT; i++) {
     CGContextMoveToPoint(cg, values[i], (double)i + 0.25);
     CGContextAddLineToPoint(cg, 1, 2);
@@ -81,6 +87,7 @@ static void numbers(void) {
     CGContextClosePath(cg);
     CGContextFillPath(cg);
   }
+
   CGPDFContextEndPage(cg);
   CGPDFContextClose(cg);
   CGContextRelease(cg);
@@ -91,34 +98,44 @@ static void numbers(void) {
   CHECK(text);
   memcpy(text, CFDataGetBytePtr(content), size);
   text[size] = 0;
+
   for (size_t i = 0; i < size; i++)
+
     if (text[i] == '\n') text[i] = ' ';
 
   /* Tokens before "<index>.25 m". */
   size_t checked = 0;
   char* previous = nullptr;
+
   for (char* token = strtok(text, " "); token; token = strtok(nullptr, " ")) {
     size_t length = strlen(token);
+
     if (previous && length > 3 && !strcmp(token + length - 3, ".25")) {
       char* end = nullptr;
       unsigned long index = strtoul(token, &end, 10);
       char* after = strtok(nullptr, " ");
+
       if (end == token + length - 3 && after && !strcmp(after, "m") &&
           index < COUNT) {
         char mine[RMR_PDF_NUMBER_SIZE];
         size_t n = rmr_pdf_number(mine, values[index]);
+
         if (n != strlen(previous) || memcmp(mine, previous, n)) {
           fprintf(stderr, "%a: CoreGraphics %s, writer %.*s\n", values[index],
                   previous, (int)n, mine);
           CHECK(false);
         }
+
         checked++;
       }
+
       previous = after;
       continue;
     }
+
     previous = token;
   }
+
   /* CoreGraphics drops degenerate triangles; most values are compared. */
   CHECK(checked > COUNT * 9 / 10);
   free(text);
@@ -164,10 +181,14 @@ static uint8_t* raster(rmr_buffer pdf, double scale, size_t* width,
   return raster_page(pdf, 1, scale, width, height);
 }
 
+/* Reports whether the buffer contains the string. */
 static bool contains(rmr_buffer b, const char* s) {
   size_t n = strlen(s);
+
   for (size_t i = 0; i + n <= b.size; i++)
+
     if (!memcmp(b.bytes + i, s, n)) return true;
+
   return false;
 }
 
@@ -184,6 +205,7 @@ static rmr_plan* marks(bool mixed) {
   static rmr_path_view erasers[] = {{eraser, 5}};
   rmr_draw draws[STROKES + 2] = {0};
   size_t count = 0;
+
   if (mixed) {
     draws[count++] =
         (rmr_draw){.mode = RMR_TEXT,
@@ -196,23 +218,30 @@ static rmr_plan* marks(bool mixed) {
                                 .group_alpha = 0.4,
                                 .group_blend = RMR_BLEND_DARKEN};
   }
+
   for (size_t i = 0; i < STROKES; i++) {
     double x = uniform(-650, 550), y = uniform(50, 1750);
     rmr_element* p = paths[i];
     p[0] = (rmr_element){.kind = RMR_MOVE, .end = {x, y}};
+
     for (int k = 1; k < 10; k++)
       p[k] =
           (rmr_element){.kind = k % 4 ? RMR_LINE : RMR_CURVE,
                         .control1 = {x + uniform(0, 30), y + uniform(-10, 10)},
                         .control2 = {x + uniform(0, 30), y + uniform(-10, 10)},
                         .end = {x + k * uniform(3, 9), y + uniform(-20, 20)}};
+
     p[10] = (rmr_element){.kind = RMR_CLOSE};
+
     for (size_t k = 0; k < 64; k++) bits[i][k] = (uint8_t)next();
+
     if (i % 9 == 1) memcpy(bits[i], bits[i - 1], 64);
+
     rmr_color color = {uniform(0, 1), uniform(0, 1), uniform(0, 1),
                        i % 5 ? 1 : uniform(0.2, 0.9)};
     rmr_blend blend = (rmr_blend)(i % 3);
     rmr_draw* d = &draws[count++];
+
     switch (i % 6) {
       case 0:
         *d = (rmr_draw){
@@ -263,12 +292,15 @@ static rmr_plan* marks(bool mixed) {
                         .mask = {bits[i], 20, 16, 4, {x, y - 20, 60, 40}}};
     }
   }
+
   rmr_plan* plan = nullptr;
   OK(rmr_plan_create(draws, count, (rmr_rect){-702, 0, 1404, 1872}, nullptr,
                      &plan, nullptr));
   return plan;
 }
 
+/* Tests that the writer matches the identity transform, with mixed content or
+ * not. */
 static void identity(bool mixed) {
   rmr_plan* plan = marks(mixed);
   rmr_sheet sheet = {445.33216129,
@@ -292,11 +324,14 @@ static void identity(bool mixed) {
     uint8_t* b = raster(written, scale, &w2, &h2);
     CHECK(w1 == w2 && h1 == h2);
     size_t differing = 0;
+
     for (size_t i = 0; i < w1 * h1 * 4; i += 4)
       differing += memcmp(a + i, b + i, 4) != 0;
+
     if (differing)
       fprintf(stderr, "mixed %d scale %g: %zu pixels differ\n", mixed, scale,
               differing);
+
     CHECK(!differing);
     free(a);
     free(b);
@@ -327,7 +362,9 @@ static void identity(bool mixed) {
 /* Pixels that differ between two rasters of one size. */
 static size_t differing(const uint8_t* a, const uint8_t* b, size_t bytes) {
   size_t count = 0;
+
   for (size_t i = 0; i < bytes; i += 4) count += memcmp(a + i, b + i, 4) != 0;
+
   return count;
 }
 
@@ -375,6 +412,7 @@ static rmr_plan* erased_marks(bool only_kept) {
                        halves[] = {{west, 5}, {east, 5}},
                        leftward[] = {{left, 5}};
   static uint8_t bits[4][5 * 40];
+
   for (size_t k = 0; k < sizeof bits; k++)
     bits[k / sizeof *bits][k % sizeof *bits] = (uint8_t)(k * 37 + 11);
 
@@ -382,6 +420,7 @@ static rmr_plan* erased_marks(bool only_kept) {
   size_t count = 0;
   draws[count++] = (rmr_draw){
       .path = {witness, 5}, .mode = RMR_FILL, .color = {0.1, 0.2, 0.6, 1}};
+
   if (!only_kept) {
     draws[count++] =
         (rmr_draw){.path = {band, 5},
@@ -416,6 +455,7 @@ static rmr_plan* erased_marks(bool only_kept) {
                                 .erasers = covering,
                                 .eraser_count = 1};
   }
+
   draws[count++] =
       (rmr_draw){.path = {half, 5},
                  .mode = RMR_FILL,
@@ -445,6 +485,7 @@ static void erased_away(void) {
 
   rmr_bitmap bitmaps[2] = {0};
   rmr_buffer native[2] = {0}, written[2] = {0};
+
   for (size_t i = 0; i < 2; i++) {
     const rmr_plan* plans[] = {i ? kept : erased};
     OK(rmr_apple_bitmap_on_sheet(plans[0], &canvas, (rmr_color){1, 1, 1, 1},
@@ -456,12 +497,15 @@ static void erased_away(void) {
     OK(rmr_apple_pdf_overlay(nullptr, &page, 1, nullptr, nullptr, nullptr,
                              &written[i], nullptr, nullptr));
   }
+
   CHECK(bitmaps[0].width == bitmaps[1].width &&
         bitmaps[0].height == bitmaps[1].height);
   size_t bitmap_differing = differing(bitmaps[0].pixels, bitmaps[1].pixels,
                                       bitmaps[0].stride * bitmaps[0].height);
+
   if (bitmap_differing)
     fprintf(stderr, "erased bitmap: %zu pixels differ\n", bitmap_differing);
+
   CHECK(!bitmap_differing);
 
   for (double scale = 1; scale <= 6; scale *= 2.5) {
@@ -472,14 +516,18 @@ static void erased_away(void) {
         raster(native[1], scale, &width[2], &height[2]),
         raster(written[1], scale, &width[3], &height[3]),
     };
+
     for (size_t i = 1; i < 4; i++) {
       CHECK(width[i] == width[0] && height[i] == height[0]);
       size_t count = differing(pixels[0], pixels[i], width[0] * height[0] * 4);
+
       if (count)
         fprintf(stderr, "erased scale %g, page %zu: %zu pixels differ\n", scale,
                 i, count);
+
       CHECK(!count);
     }
+
     for (size_t i = 0; i < 4; i++) free(pixels[i]);
   }
 
@@ -488,6 +536,7 @@ static void erased_away(void) {
     rmr_buffer_free(&native[i]);
     rmr_buffer_free(&written[i]);
   }
+
   rmr_plan_free(erased);
   rmr_plan_free(kept);
 }
@@ -495,17 +544,23 @@ static void erased_away(void) {
 /* Where s first occurs in b at or after from, SIZE_MAX if nowhere. */
 static size_t find(rmr_buffer b, const char* s, size_t from) {
   size_t n = strlen(s);
+
   if (from > b.size || n > b.size - from) return SIZE_MAX;
+
   for (size_t i = from; i + n <= b.size; i++)
+
     if (!memcmp(b.bytes + i, s, n)) return i;
+
   return SIZE_MAX;
 }
 
 /* How many times s occurs in b. */
 static size_t occurrences(rmr_buffer b, const char* s) {
   size_t count = 0;
+
   for (size_t at = find(b, s, 0); at != SIZE_MAX; at = find(b, s, at + 1))
     count++;
+
   return count;
 }
 
@@ -518,15 +573,18 @@ static void same_page(rmr_buffer a, rmr_buffer b, size_t number,
     uint8_t* y = raster_page(b, number, scale, &w2, &h2);
     CHECK(w1 == w2 && h1 == h2);
     size_t count = differing(x, y, w1 * h1 * 4);
+
     if (count)
       fprintf(stderr, "%s page %zu scale %g: %zu pixels differ\n", label,
               number, scale, count);
+
     CHECK(!count);
     free(x);
     free(y);
   }
 }
 
+/* The sheet that maps the tablet canvas onto a 612 by 816 point page. */
 static const rmr_sheet tablet = {
     612, 816, {0.4358974358974359, 0, 0, -0.4358974358974359, 306, 816}};
 
@@ -572,6 +630,7 @@ static rmr_plan* grouped(double alpha, rmr_blend blend, bool text) {
                                {.kind = RMR_LINE, .end = {10, 290}}};
   static rmr_path_view erasers[] = {{cut, 5}};
   static uint8_t bits[16 * 40];
+
   for (size_t k = 0; k < sizeof bits; k++) bits[k] = (uint8_t)(k * 53 + 7);
 
   rmr_draw base = {
@@ -694,10 +753,12 @@ static rmr_plan* grouped(double alpha, rmr_blend blend, bool text) {
   d.erasers = erasers;
   d.eraser_count = 1;
   draws[count++] = d;
+
   if (text)
     draws[count++] = (rmr_draw){.mode = RMR_TEXT,
                                 .color = {0, 0, 0, 1},
                                 .text = {nullptr, 0, 20, {0, 100}, {0}}};
+
   rmr_plan* plan = nullptr;
   OK(rmr_plan_create(draws, count, (rmr_rect){-702, 0, 1404, 1872}, nullptr,
                      &plan, nullptr));
@@ -729,7 +790,9 @@ static rmr_buffer blank_page(double width, double height) {
  * same update with CoreGraphics drawing the groups. */
 static void groups(void) {
   static const double alphas[] = {0, 0.25, 0.6, 1};
+
   for (unsigned blend = 0; blend <= RMR_BLEND_MULTIPLY; blend++)
+
     for (size_t k = 0; k < sizeof alphas / sizeof *alphas; k++) {
       rmr_plan* plan = grouped(alphas[k], (rmr_blend)blend, false);
       const rmr_plan* plans[] = {plan};
@@ -755,6 +818,7 @@ static void groups(void) {
   OK(rmr_apple_pdf_source_create(source.bytes, source.size, nullptr, &src,
                                  nullptr));
   rmr_buffer updated[2] = {0};
+
   for (int text = 0; text < 2; text++) {
     rmr_plan* plan = grouped(0.4, RMR_BLEND_DARKEN, text);
     rmr_pdf_page page = {.marks = plan,
@@ -766,6 +830,7 @@ static void groups(void) {
                                  &updated[text], nullptr, nullptr));
     rmr_plan_free(plan);
   }
+
   CHECK(contains(updated[0], "/S /Transparency") &&
         !contains(updated[0], "/Fm"));
   CHECK(contains(updated[1], "/Fm"));
@@ -780,10 +845,12 @@ static void groups(void) {
 static void first_box(rmr_buffer b, char out[160]) {
   size_t at = find(b, "/BBox", 0);
   size_t end = at == SIZE_MAX ? SIZE_MAX : find(b, "]", at);
+
   if (at == SIZE_MAX || end == SIZE_MAX || end - at >= 160) {
     snprintf(out, 160, "none");
     return;
   }
+
   snprintf(out, 160, "%.*s", (int)(end - at + 1), (const char*)b.bytes + at);
 }
 
@@ -794,6 +861,7 @@ static size_t random_path(rmr_element* e, double x, double y, double spread,
   x += uniform(-spread, spread) / 2;
   y += uniform(-spread, spread) / 2;
   e[n++] = (rmr_element){.kind = RMR_MOVE, .end = {x, y}};
+
   for (int k = 1 + (int)(next() % 4); k > 0; k--) {
     double nx = x + uniform(-spread, spread) / 2,
            ny = y + uniform(-spread, spread) / 2;
@@ -808,7 +876,9 @@ static size_t random_path(rmr_element* e, double x, double y, double spread,
     x = nx;
     y = ny;
   }
+
   if (closed) e[n++] = (rmr_element){.kind = RMR_CLOSE};
+
   return n;
 }
 
@@ -820,7 +890,9 @@ static void group_boxes(void) {
   static const double scales[] = {0.4358974358974359, 1, 0.75, 2.5,
                                   0.3333333333333333};
   static uint8_t bits[64 * 8];
+
   for (size_t k = 0; k < sizeof bits; k++) bits[k] = (uint8_t)next();
+
   for (int c = 0; c < 300; c++) {
     double a = scales[c % 5];
     rmr_sheet sheet = {1404 * a, 1872 * a, {a, 0, 0, -a, 702 * a, 1872 * a}};
@@ -830,6 +902,7 @@ static void group_boxes(void) {
     size_t members = 1 + next() % 4;
     double x = uniform(-400, 400), y = uniform(300, 1500),
            spread = next() % 5 ? uniform(30, 500) : 2000;
+
     for (size_t k = 0; k < members; k++) {
       int kind = (int)(next() % 5);
       bool stroke = kind == 0 || kind == 3;
@@ -845,6 +918,7 @@ static void group_boxes(void) {
                      .group = 9,
                      .group_alpha = 0.5,
                      .group_blend = RMR_BLEND_DARKEN};
+
       if (kind == 2)
         draws[k].mask =
             (rmr_mask_view){bits,
@@ -854,6 +928,7 @@ static void group_boxes(void) {
                             {x + uniform(-spread, spread) * 0.6,
                              y + uniform(-spread, spread) * 0.6,
                              uniform(10, spread), uniform(10, spread)}};
+
       if (kind >= 3) {
         erasers[k] =
             (rmr_path_view){cuts[k], random_path(cuts[k], x, y, spread, true)};
@@ -861,6 +936,7 @@ static void group_boxes(void) {
         draws[k].eraser_count = 1;
       }
     }
+
     rmr_plan* plan = nullptr;
     OK(rmr_plan_create(draws, members, (rmr_rect){-702, 0, 1404, 1872}, nullptr,
                        &plan, nullptr));
@@ -874,8 +950,10 @@ static void group_boxes(void) {
     char want[160], got[160];
     first_box(native, want);
     first_box(written, got);
+
     if (strcmp(want, got))
       fprintf(stderr, "group %d: CoreGraphics %s, writer %s\n", c, want, got);
+
     CHECK(!strcmp(want, got));
     rmr_buffer_free(&native);
     rmr_buffer_free(&written);
@@ -919,10 +997,12 @@ static rmr_plan* templated(const rmr_template* model, bool typed) {
                                .end = {300, 520}}};
   rmr_draw draws[2];
   size_t count = 0;
+
   if (typed)
     draws[count++] = (rmr_draw){.mode = RMR_TEXT,
                                 .color = {0, 0, 0, 1},
                                 .text = {"Typed", 5, 30, {-500, 300}, {0}}};
+
   draws[count++] = (rmr_draw){.path = {ink, 2},
                               .mode = RMR_STROKE,
                               .color = {0.1, 0.2, 0.7, 1},
@@ -954,6 +1034,7 @@ static bool leads_with(rmr_buffer pdf, size_t number, const char* prefix) {
   CGPDFArrayRef contents = nullptr;
   CGPDFStreamRef first = nullptr;
   bool leads = false;
+
   if (CGPDFDictionaryGetArray(page, "Contents", &contents) &&
       CGPDFArrayGetStream(contents, 0, &first)) {
     CGPDFDataFormat format;
@@ -961,8 +1042,10 @@ static bool leads_with(rmr_buffer pdf, size_t number, const char* prefix) {
     size_t n = strlen(prefix);
     leads = bytes && (size_t)CFDataGetLength(bytes) >= n &&
             !memcmp(CFDataGetBytePtr(bytes), prefix, n);
+
     if (bytes) CFRelease(bytes);
   }
+
   CGPDFDocumentRelease(document);
   return leads;
 }
@@ -982,15 +1065,19 @@ static void templates(void) {
                       1066.6666666666667,
                       {0.5698005698005698, 0, 0, -0.5698005698005698, 400,
                        1066.6666666666667}};
+
     for (size_t i = 0; i < PAGES; i++) {
       plans[i] = templated(model, i == 1);
       CHECK(rmr_plan_background(plans[i]) > 2);
       pages[i] = (rmr_pdf_page){.marks = plans[i],
                                 .sheet = i == PAGES - 1 ? wide : tablet};
     }
+
     rmr_buffer native = {0}, written = {0};
     rmr_sheet sheets[PAGES];
+
     for (size_t i = 0; i < PAGES; i++) sheets[i] = pages[i].sheet;
+
     OK(rmr_apple_pdf_sheets((const rmr_plan* const*)plans, sheets, PAGES,
                             nullptr, nullptr, nullptr, &native, nullptr));
     OK(rmr_apple_pdf_overlay(nullptr, pages, PAGES, nullptr, nullptr, nullptr,
@@ -1001,11 +1088,15 @@ static void templates(void) {
     CHECK(leads_with(written, 2, "/RMRx"));
     CHECK(leads_with(written, 1, "/RMRx") == (bool)labelled);
     CHECK(!leads_with(written, 3, "/RMRx") || labelled);
+
     for (size_t i = 0; i < PAGES; i++)
       same_page(native, written, i + 1, labelled ? "labelled" : "template");
+
     rmr_buffer_free(&native);
     rmr_buffer_free(&written);
+
     for (size_t i = 0; i < PAGES; i++) rmr_plan_free(plans[i]);
+
     rmr_template_document_free(document);
   }
 }
@@ -1014,6 +1105,7 @@ static void templates(void) {
  * on it. */
 static bool same_but_stamps(rmr_buffer a, rmr_buffer b) {
   size_t i = 0, j = 0;
+
   while (i < a.size && j < b.size) {
     bool date = i + 3 <= a.size && j + 3 <= b.size &&
                 !memcmp(a.bytes + i, "(D:", 3) &&
@@ -1021,14 +1113,20 @@ static bool same_but_stamps(rmr_buffer a, rmr_buffer b) {
     bool id = i + 5 <= a.size && j + 5 <= b.size &&
               !memcmp(a.bytes + i, "/ID [", 5) &&
               !memcmp(b.bytes + j, "/ID [", 5);
+
     if (date || id) {
       char close = date ? ')' : ']';
+
       while (i < a.size && a.bytes[i] != close) i++;
+
       while (j < b.size && b.bytes[j] != close) j++;
+
       continue;
     }
+
     if (a.bytes[i++] != b.bytes[j++]) return false;
   }
+
   return i == a.size && j == b.size;
 }
 
@@ -1041,19 +1139,27 @@ static void deterministic(void) {
                        grouped(1, RMR_BLEND_MULTIPLY, false)};
   enum { PAGES = sizeof plans / sizeof *plans };
   rmr_pdf_page pages[PAGES];
+
   for (size_t i = 0; i < PAGES; i++)
     pages[i] = (rmr_pdf_page){.marks = plans[i], .sheet = tablet};
+
   rmr_buffer runs[2] = {0};
+
   for (size_t k = 0; k < 2; k++)
     OK(rmr_apple_pdf_overlay(nullptr, pages, PAGES, nullptr, nullptr, nullptr,
                              &runs[k], nullptr, nullptr));
+
   CHECK(same_but_stamps(runs[0], runs[1]));
   rmr_buffer_free(&runs[0]);
   rmr_buffer_free(&runs[1]);
+
   for (size_t i = 0; i < PAGES; i++) rmr_plan_free(plans[i]);
+
   rmr_template_document_free(document);
 }
 
+/* Runs the number, identity, erased, group, group box, template and determinism
+ * cases of the PDF writer. */
 int main(void) {
   numbers();
   identity(false);

@@ -13,6 +13,8 @@
 #include "rmr_internal.h"
 #include "rmr_pdf_edit.h"
 
+/* Builds a one-page 200 by 200 source PDF whose page object has generation 4,
+ * as the base for the overlay tests. */
 static fixture overlay_fixture(void) {
   fixture f = {0};
   add(&f, "%%PDF-1.7\n");
@@ -32,22 +34,29 @@ static fixture overlay_fixture(void) {
 
   size_t x = f.n;
   add(&f, "xref\n0 6\n0000000000 65535 f \n");
+
   for (unsigned i = 1; i < 6; i++)
     add(&f, "%010zu %05u n \n", f.offsets[i], f.gen[i]);
+
   add(&f, "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n", x);
   return f;
 }
 
+/* Returns the offset of the last startxref value of a fixture. */
 static size_t lastxref(fixture* f) {
   char *last = nullptr, *p = f->bytes;
+
   while ((p = strstr(p, "startxref"))) {
     last = p;
     p++;
   }
+
   assert(last);
   return (size_t)strtoull(last + 9, nullptr, 10);
 }
 
+/* Appends an incremental revision to f with the given cross-reference rows and
+ * extra trailer entries, linked to the previous table. */
 static void revision(fixture* f, const char* rows, const char* extra) {
   size_t prev = lastxref(f), offset = f->n;
   add(f,
@@ -56,12 +65,17 @@ static void revision(fixture* f, const char* rows, const char* extra) {
       rows, prev, extra, offset);
 }
 
+/* Overlays o as an incremental update of f and returns the status, with the
+ * default output and no cancel callback. */
 static rmr_status run(fixture* f, rmr_pdf_overlay* o, rmr_limits* limits,
                       rmr_buffer* out) {
   return rmr_pdf_incremental((uint8_t*)f->bytes, f->n, o, o ? 1 : 0, limits,
                              nullptr, nullptr, out, nullptr, nullptr);
 }
 
+/* Builds a source PDF whose page is held in an object stream, a compressed or
+ * predicted cross-reference stream or a hybrid table, or whose stream is
+ * damaged when bad is set. */
 static fixture stream_fixture(bool packed, bool compressed, bool predictor,
                               bool hybrid, bool bad) {
   fixture f = {0};
@@ -104,13 +118,17 @@ static fixture stream_fixture(bool packed, bool compressed, bool predictor,
                       (uint8_t)at,
                       (uint8_t)(extra >> 8),
                       (uint8_t)extra};
+
     if (predictor) raw[n++] = 2;
+
     for (unsigned k = 0; k < 7; k++)
       raw[n++] = predictor ? (uint8_t)(row[k] - previous[k]) : row[k];
+
     memcpy(previous, row, 7);
   }
 
   const uint8_t* data = raw;
+
   if (compressed) {
     uLongf size = sizeof encoded;
     assert(compress(encoded, &size, raw, (uLong)n) == Z_OK);
@@ -129,11 +147,14 @@ static fixture stream_fixture(bool packed, bool compressed, bool predictor,
   add(&f, "\nendstream\nendobj\n");
 
   size_t start = f.offsets[6];
+
   if (hybrid) {
     start = f.n;
     add(&f, "xref\n0 7\n0000000000 65535 f \n");
+
     for (unsigned i = 1; i < 7; i++)
       add(&f, "%010zu 00000 %c \n", f.offsets[i], f.offsets[i] ? 'n' : 'f');
+
     add(&f, "trailer\n<< /Root 1 0 R /Size 7 /XRefStm %zu >>\n", f.offsets[6]);
   }
 
@@ -141,11 +162,13 @@ static fixture stream_fixture(bool packed, bool compressed, bool predictor,
   return f;
 }
 
+/* Cancel callback that reports cancellation on its first poll. */
 static bool cancel_rewrite(void* context) {
   (void)context;
   return true;
 }
 
+/* Rewrites the PDF and checks that the result has expected_pages pages. */
 static void rewrite_check(const uint8_t* bytes, size_t size,
                           size_t expected_pages) {
   rmr_buffer fresh = {0};
@@ -167,6 +190,8 @@ static void rewrite_check(const uint8_t* bytes, size_t size,
   rmr_buffer_free(&fresh);
 }
 
+/* Pins that rmr_pdf_rewrite leaves the output untouched when it is cancelled or
+ * an allocation fails. */
 static void rewrite_failures(fixture* f) {
   rmr_buffer out = {(uint8_t*)(uintptr_t)1, 19};
   assert(rmr_pdf_rewrite((uint8_t*)f->bytes, f->n, nullptr, cancel_rewrite,
@@ -174,18 +199,22 @@ static void rewrite_failures(fixture* f) {
   assert(out.bytes == (uint8_t*)(uintptr_t)1 && out.size == 19);
 
   size_t allocations;
+
   for (allocations = 0; allocations < 3000; allocations++) {
     rmr_test_fail_after(allocations);
     rmr_status s = rmr_pdf_rewrite((uint8_t*)f->bytes, f->n, nullptr, nullptr,
                                    nullptr, &out, nullptr);
     rmr_test_fail_after(SIZE_MAX);
+
     if (s == RMR_OK) {
       rmr_buffer_free(&out);
       break;
     }
+
     assert(s == RMR_ERR_OUT_OF_MEMORY);
     assert(out.bytes == (uint8_t*)(uintptr_t)1 && out.size == 19);
   }
+
   assert(allocations < 3000);
 
   rmr_limits l = rmr_limits_default();
@@ -212,6 +241,8 @@ static void rewrite_failures(fixture* f) {
                          nullptr) == RMR_ERR_UNSUPPORTED);
 }
 
+/* Pins rmr_pdf_select_pages for the page order 1, 0, 0: the result has three
+ * pages in that order. */
 static void select_check(void) {
   fixture f = source(false);
   const size_t order[] = {1, 0, 0};
@@ -245,6 +276,7 @@ static void select_check(void) {
   assert(out.bytes == (uint8_t*)(uintptr_t)1 && out.size == 19);
 
   size_t allocations;
+
   for (allocations = 0; allocations < 3000; allocations++) {
     out = (rmr_buffer){(uint8_t*)(uintptr_t)1, 19};
     rmr_test_fail_after(allocations);
@@ -252,23 +284,31 @@ static void select_check(void) {
         rmr_pdf_select_pages((uint8_t*)f.bytes, f.n, order, 3, nullptr, nullptr,
                              nullptr, &out, nullptr);
     rmr_test_fail_after(SIZE_MAX);
+
     if (status == RMR_OK) {
       rmr_buffer_free(&out);
       break;
     }
+
     assert(status == RMR_ERR_OUT_OF_MEMORY);
     assert(out.bytes == (uint8_t*)(uintptr_t)1 && out.size == 19);
   }
+
   assert(allocations < 3000);
 }
 
+/* Reports whether the buffer contains needle once runs of whitespace are
+ * squashed to one space. */
 static bool squashed_contains(const rmr_buffer* b, const char* needle) {
   char* text = malloc(b->size + 1);
   assert(text);
   size_t n = 0;
+
   for (size_t i = 0; i < b->size; i++)
+
     if (b->bytes[i] != ' ' && b->bytes[i] != '\n' && b->bytes[i] != '\r')
       text[n++] = b->bytes[i] ? (char)b->bytes[i] : '.';
+
   text[n] = 0;
   bool found = strstr(text, needle) != nullptr;
   free(text);
@@ -292,8 +332,10 @@ static void select_labels_check(void) {
 
   size_t x = f.n;
   add(&f, "xref\n0 7\n0000000000 65535 f \n");
+
   for (unsigned i = 1; i < 7; i++)
     add(&f, "%010zu %05u n \n", f.offsets[i], f.gen[i]);
+
   add(&f, "trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n", x);
 
   const size_t order[] = {2, 1, 0, 1};
@@ -317,6 +359,7 @@ static void select_labels_check(void) {
   rmr_buffer_free(&out);
 
   const char* invalid[] = {"/St(5)>>", "/St 0 >>"};
+
   for (size_t i = 0; i < 2; i++) {
     memcpy(start, invalid[i], 8);
     out = (rmr_buffer){(uint8_t*)(uintptr_t)1, 19};
@@ -392,6 +435,7 @@ static void reserved_check(void) {
   const char* const headers[][2] = {{"%PDF-2.0\n", "%PDF-2.0\n"},
                                     {"%PDF-x.7\n", "%PDF-1.7\n"},
                                     {"%PDF-1.71", "%PDF-1.7\n"}};
+
   for (size_t i = 0; i < 3; i++) {
     fixture f = overlay_fixture();
     memcpy(f.bytes, headers[i][0], 9);
@@ -404,11 +448,14 @@ static void reserved_check(void) {
 
 /* A PDF made in memory, its objects numbered from 1 in the order begun. */
 typedef struct {
-  char* bytes;
+  char* bytes; /* The bytes. */
+  /* Length, allocated size, object count and offset table size. */
   size_t n, capacity, objects, slots;
-  size_t* offsets;
+  size_t* offsets; /* Offset of each object. */
 } generated;
 
+/* Appends printf-style formatted text to a generated PDF, growing its buffer.
+ */
 static void grow_add(generated* g, const char* format, ...) {
   for (;;) {
     va_list a;
@@ -417,26 +464,34 @@ static void grow_add(generated* g, const char* format, ...) {
                       g->bytes ? g->capacity - g->n : 0, format, a);
     va_end(a);
     assert(n >= 0);
+
     if (g->bytes && (size_t)n < g->capacity - g->n) {
       g->n += (size_t)n;
       return;
     }
+
     size_t grown = g->capacity ? g->capacity * 2 : 1 << 16;
+
     while (grown - g->n <= (size_t)n) grown *= 2;
+
     g->bytes = realloc(g->bytes, grown);
     assert(g->bytes);
     g->capacity = grown;
   }
 }
 
+/* Appends bytes to a generated PDF, growing its buffer. */
 static void grow_bytes(generated* g, const uint8_t* bytes, size_t size) {
   if (size >= g->capacity - g->n) {
     size_t grown = g->capacity ? g->capacity * 2 : 1 << 16;
+
     while (grown - g->n <= size) grown *= 2;
+
     g->bytes = realloc(g->bytes, grown);
     assert(g->bytes);
     g->capacity = grown;
   }
+
   memcpy(g->bytes + g->n, bytes, size);
   g->n += size;
 }
@@ -448,6 +503,7 @@ static size_t grow_object(generated* g) {
     g->offsets = realloc(g->offsets, g->slots * sizeof *g->offsets);
     assert(g->offsets);
   }
+
   g->offsets[++g->objects] = g->n;
   grow_add(g, "%zu 0 obj\n", g->objects);
   return g->objects;
@@ -457,12 +513,15 @@ static size_t grow_object(generated* g) {
 static void grow_finish(generated* g) {
   size_t x = g->n;
   grow_add(g, "xref\n0 %zu\n0000000000 65535 f \n", g->objects + 1);
+
   for (size_t i = 1; i <= g->objects; i++)
     grow_add(g, "%010zu 00000 n \n", g->offsets[i]);
+
   grow_add(g, "trailer\n<< /Size %zu /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n",
            g->objects + 1, x);
 }
 
+/* Frees a generated PDF and its object offsets. */
 static void grow_free(generated* g) {
   free(g->bytes);
   free(g->offsets);
@@ -477,18 +536,22 @@ static generated long_source(size_t count) {
   grow_add(&g, "<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
   grow_object(&g);
   grow_add(&g, "<< /Type /Pages /Count %zu /Kids [", count);
+
   for (size_t i = 0; i < count; i++) grow_add(&g, "%zu 0 R ", i + 4);
+
   grow_add(&g, "] >>\nendobj\n");
   const char* paint = "0 0 1 rg 10 10 50 50 re f";
   grow_object(&g);
   grow_add(&g, "<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
            strlen(paint), paint);
+
   for (size_t i = 0; i < count; i++) {
     grow_object(&g);
     grow_add(&g,
              "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 3 "
              "0 R /Resources << >> >>\nendobj\n");
   }
+
   grow_finish(&g);
   return g;
 }
@@ -507,17 +570,23 @@ static generated dense_overlay(size_t images, bool twice) {
   grow_add(&g,
            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 "
            "0 R /Resources << /XObject <<");
+
   for (size_t i = 0; i < images; i++) grow_add(&g, " /I%zu %zu 0 R", i, i + 5);
+
   if (twice) grow_add(&g, " /I0 5 0 R");
+
   grow_add(&g, " >> >> >>\nendobj\n");
   generated content = {0};
+
   for (size_t i = 0; i < images; i++)
     grow_add(&content, "q 2 0 0 2 %zu %zu cm /I%zu Do Q\n", i % 100 * 2,
              i / 100 * 2, i);
+
   grow_object(&g);
   grow_add(&g, "<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n", content.n,
            content.bytes);
   grow_free(&content);
+
   for (size_t i = 0; i < images; i++) {
     grow_object(&g);
     grow_add(&g,
@@ -526,16 +595,18 @@ static generated dense_overlay(size_t images, bool twice) {
              "endobj\n",
              (int)('A' + i % 26));
   }
+
   grow_finish(&g);
   return g;
 }
 
 /* An rmr_output collecting what it is given. */
 typedef struct {
-  generated bytes;
-  size_t calls;
+  generated bytes; /* The bytes received. */
+  size_t calls;    /* Number of writes. */
 } collected;
 
+/* Output callback that counts the calls and keeps the bytes. */
 static rmr_status collect_output(void* context, const uint8_t* bytes,
                                  size_t size) {
   collected* c = context;
@@ -544,10 +615,14 @@ static rmr_status collect_output(void* context, const uint8_t* bytes,
   return RMR_OK;
 }
 
+/* Reports whether the bytes contain the text. */
 static bool has_text(const uint8_t* bytes, size_t size, const char* text) {
   size_t n = strlen(text);
+
   for (size_t i = 0; i + n <= size; i++)
+
     if (!memcmp(bytes + i, text, n)) return true;
+
   return false;
 }
 
@@ -561,6 +636,7 @@ static rmr_status update_all(const generated* base, const generated* overlay,
   rmr_status s =
       rmr_pdf_update_create((const uint8_t*)base->bytes, base->n, fresh, limits,
                             nullptr, nullptr, output, &u, nullptr);
+
   for (size_t i = 0; s == RMR_OK && i < pages; i++) {
     rmr_pdf_overlay o = {.page = i,
                          .pdf = (const uint8_t*)overlay->bytes,
@@ -568,8 +644,10 @@ static rmr_status update_all(const generated* base, const generated* overlay,
                          .transform = {1, 0, 0, 1, 0, 0}};
     s = rmr_pdf_update_page(u, &o, 1, nullptr);
   }
+
   if (before_finish) *before_finish = sink->bytes.n;
   if (s == RMR_OK) s = rmr_pdf_update_finish(u, out, nullptr, nullptr);
+
   rmr_pdf_update_free(u);
   return s;
 }
@@ -582,11 +660,13 @@ static void long_document_check(void) {
   generated base = long_source(PAGES), overlay = dense_overlay(64, false);
   rmr_pdf_overlay* overlays = calloc(PAGES, sizeof *overlays);
   assert(overlays);
+
   for (size_t i = 0; i < PAGES; i++)
     overlays[i] = (rmr_pdf_overlay){.page = i,
                                     .pdf = (const uint8_t*)overlay.bytes,
                                     .size = overlay.n,
                                     .transform = {1, 0, 0, 1, 0, 0}};
+
   rmr_buffer updated = {0};
   rmr_pdf_incremental_report report = {0};
   assert(rmr_pdf_incremental((const uint8_t*)base.bytes, base.n, overlays,
@@ -749,9 +829,13 @@ static generated textured_overlay(char mask, unsigned width, bool cycle,
            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 "
            "0 R /Resources << /XObject << /I0 %zu 0 R",
            image);
+
   if (optional) grow_add(&g, " /I1 %zu 0 R", layered);
+
   grow_add(&g, " >> /ColorSpace << /C0 %zu 0 R >>", space);
+
   if (cycle) grow_add(&g, " /ExtGState << /G0 %zu 0 R >>", state);
+
   grow_add(&g, " >> >>\nendobj\n");
   const char* paint = "q /G0 gs Q q 9 0 0 9 0 0 cm /I0 Do Q";
   grow_object(&g);
@@ -769,6 +853,7 @@ static generated textured_overlay(char mask, unsigned width, bool cycle,
   grow_add(&g,
            "<< /N 1 /Alternate /DeviceGray /Length 12 >>\nstream\nTESTPROFILE!"
            "\nendstream\nendobj\n");
+
   if (cycle) {
     grow_object(&g);
     grow_add(&g, "<< /Type /ExtGState /ca 0.5 /Cycle %zu 0 R >>\nendobj\n",
@@ -776,6 +861,7 @@ static generated textured_overlay(char mask, unsigned width, bool cycle,
     grow_object(&g);
     grow_add(&g, "<< /Back %zu 0 R >>\nendobj\n", state);
   }
+
   if (optional) {
     grow_object(&g);
     grow_add(&g,
@@ -786,14 +872,19 @@ static generated textured_overlay(char mask, unsigned width, bool cycle,
     grow_object(&g);
     grow_add(&g, "<< /Type /OCG /Name (Layer) >>\nendobj\n");
   }
+
   grow_finish(&g);
   return g;
 }
 
+/* Counts the non-overlapping places where the bytes contain the text. */
 static size_t count_text(const uint8_t* bytes, size_t size, const char* text) {
   size_t n = strlen(text), found = 0;
+
   for (size_t i = 0; i + n <= size; i++)
+
     if (!memcmp(bytes + i, text, n)) found++;
+
   return found;
 }
 
@@ -807,6 +898,7 @@ static rmr_status update_cycling(const generated* base,
   rmr_status s =
       rmr_pdf_update_create((const uint8_t*)base->bytes, base->n, fresh,
                             nullptr, nullptr, nullptr, output, &u, nullptr);
+
   for (size_t i = 0; s == RMR_OK && i < pages; i++) {
     const generated* g = &overlays[i % count];
     rmr_pdf_overlay o = {.page = i,
@@ -815,7 +907,9 @@ static rmr_status update_cycling(const generated* base,
                          .transform = {1, 0, 0, 1, 0, 0}};
     s = rmr_pdf_update_page(u, &o, 1, nullptr);
   }
+
   if (s == RMR_OK) s = rmr_pdf_update_finish(u, out, nullptr, nullptr);
+
   rmr_pdf_update_free(u);
   return s;
 }
@@ -831,6 +925,7 @@ static void shared_objects_check(void) {
   generated overlays[] = {textured_overlay('A', 1, true, false),
                           textured_overlay('B', 1, true, false),
                           textured_overlay('A', 2, true, false)};
+
   for (int fresh = 0; fresh < 2; fresh++) {
     rmr_buffer out = {0}, again = {0};
     assert(update_cycling(&base, overlays, 3, PAGES, fresh, nullptr, &out) ==
@@ -878,10 +973,14 @@ static void shared_objects_check(void) {
   rmr_buffer_free(&out);
 
   grow_free(&layered);
+
   for (size_t i = 0; i < 3; i++) grow_free(&overlays[i]);
+
   grow_free(&base);
 }
 
+/* Runs the update cases: long documents, shared objects, page selection,
+ * reserved objects, Quartz row handling and the rest listed in order. */
 int main(void) {
   long_document_check();
   fresh_matches_rewrite();
@@ -925,18 +1024,22 @@ int main(void) {
 
   fixture compressed_input = stream_fixture(true, true, true, true, false);
   size_t failed_allocations = 0;
+
   for (; failed_allocations < 3000; failed_allocations++) {
     rmr_buffer tested = {(uint8_t*)(uintptr_t)1, 19};
     rmr_test_fail_after(failed_allocations);
     rmr_status status = run(&compressed_input, &o, nullptr, &tested);
     rmr_test_fail_after(SIZE_MAX);
+
     if (status == RMR_OK) {
       rmr_buffer_free(&tested);
       break;
     }
+
     assert(status == RMR_ERR_OUT_OF_MEMORY);
     assert(tested.bytes == (uint8_t*)(uintptr_t)1 && tested.size == 19);
   }
+
   assert(failed_allocations < 3000);
 
   fixture invalid_index = stream_fixture(true, true, true, true, true);
@@ -961,6 +1064,7 @@ int main(void) {
   /* The default unit may be written as an integer or real. Non-default and
    * nonnumeric values are refused; no truncation of 1.5 to 1 is allowed. */
   const char* units[] = {"1", "1.0", "+1.00", "2", "1.5", "0", "null"};
+
   for (size_t i = 0; i < sizeof units / sizeof *units; i++) {
     fixture scaled = f;
     char page_body[256], row[64];
@@ -972,6 +1076,7 @@ int main(void) {
     revision(&scaled, row, "");
     rmr_buffer changed = {(uint8_t*)(uintptr_t)1, 17};
     rmr_status status = run(&scaled, &o, nullptr, &changed);
+
     if (i < 3) {
       assert(status == RMR_OK);
       rmr_buffer_free(&changed);
@@ -982,18 +1087,22 @@ int main(void) {
   }
 
   size_t allocations = 0;
+
   for (; allocations < 2000; allocations++) {
     rmr_buffer out = {(uint8_t*)(uintptr_t)1, 22};
     rmr_test_fail_after(allocations);
     rmr_status s = run(&f, &o, nullptr, &out);
     rmr_test_fail_after(SIZE_MAX);
+
     if (s == RMR_OK) {
       rmr_buffer_free(&out);
       break;
     }
+
     assert(s == RMR_ERR_OUT_OF_MEMORY);
     assert(out.bytes == (uint8_t*)(uintptr_t)1 && out.size == 22);
   }
+
   assert(allocations < 2000);
 
   rmr_limits limits = rmr_limits_default();

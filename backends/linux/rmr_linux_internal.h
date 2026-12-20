@@ -26,6 +26,7 @@
  * a FreeType library across font maps, even when their faces differ. The
  * recursive lock also covers layout cleanup called from a failed operation. */
 RMR_API void rmr_linux_font_lock(void);
+/* Unlocks the mutex that serializes Pango and Cairo font use. */
 RMR_API void rmr_linux_font_unlock(void);
 
 /* Fetches a native bookmark within the core reader's accepted entry count.
@@ -37,10 +38,11 @@ RMR_API FPDF_BOOKMARK rmr_linux_bookmark_next(FPDF_DOCUMENT document,
                                               size_t* remaining,
                                               bool* overflow);
 
+/* A growable byte sink that Cairo and PDFium write to. */
 typedef struct {
-  rmr_buffer data;
-  size_t capacity, maximum;
-  rmr_status status;
+  rmr_buffer data;          /* The bytes written so far. */
+  size_t capacity, maximum; /* Allocated size and the largest size allowed. */
+  rmr_status status;        /* The first error a write hit. */
 } rmr_sink;
 
 /* Fills the optional error with s and message and returns s unchanged. */
@@ -113,10 +115,12 @@ typedef rmr_status (*rmr_linux_page_fn)(void* context, size_t page,
  * and every part is imported into builder in drawing order. */
 typedef struct rmr_linux_parts rmr_linux_parts;
 
+/* Creates the parts of a PDF that the given builder will assemble. */
 rmr_status rmr_linux_parts_create(rmr_pdf_builder* builder,
                                   rmr_linux_page_fn done, void* context,
                                   rmr_progress* progress,
                                   rmr_linux_parts** out);
+/* Frees the parts of a PDF. */
 void rmr_linux_parts_free(rmr_linux_parts* parts);
 
 /* Draws plan on sheet as page `page`'s parts and queues their finishing; the

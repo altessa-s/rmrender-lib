@@ -18,11 +18,14 @@
 #include "test.h"
 #include "test_paths.h"
 
+/* Cancel callback that reports cancellation on its first poll. */
 static bool cancelled(void* ctx) {
   (void)ctx;
   return true;
 }
 
+/* Renders a masked red fill and the other basic draws with the Cairo backend
+ * and checks the bitmap and PDF output. */
 static void graphics(void) {
   rmr_element shape[] = {{.kind = RMR_MOVE, .end = {0, 0}},
                          {.kind = RMR_LINE, .end = {3, 0}},
@@ -132,12 +135,14 @@ static void graphics(void) {
                         {.kind = RMR_CLOSE}};
   rmr_path_view eraser = {hole, 5};
   rmr_draw draws[] = {*rmr_plan_draw(base, 0), *rmr_plan_draw(base, 0)};
+
   for (size_t i = 0; i < 2; i++) {
     draws[i].erasers = &eraser;
     draws[i].eraser_count = 1;
     draws[i].group = 1;
     draws[i].group_alpha = .5;
   }
+
   OK(rmr_plan_create(draws, 2, rmr_plan_viewport(base), nullptr, &plan,
                      nullptr));
   rmr_plan_free(base);
@@ -156,6 +161,7 @@ static void count_objects(FPDF_PAGEOBJECT object, int* forms, int* images) {
   for (int i = 0; i < FPDFFormObj_CountObjects(object); i++) {
     FPDF_PAGEOBJECT inner = FPDFFormObj_GetObject(object, (unsigned)i);
     int type = FPDFPageObj_GetType(inner);
+
     *images += type == FPDF_PAGEOBJ_IMAGE;
     if (type == FPDF_PAGEOBJ_FORM) {
       ++*forms;
@@ -192,14 +198,20 @@ static void grain_shape(rmr_buffer pdf, int* forms, int* images,
  * blanked; they are blanked in place, at their width, so both stay readable. */
 static bool same_pdf(rmr_buffer a, rmr_buffer b) {
   rmr_buffer both[] = {a, b};
+
   for (size_t k = 0; k < 2; k++)
+
     for (size_t i = 0; i + 3 < both[k].size; i++)
+
       if (!memcmp(both[k].bytes + i, "(D:", 3) ||
           !memcmp(both[k].bytes + i, "/ID", 3))
+
         for (i += 3; i < both[k].size && both[k].bytes[i] != ')' &&
                      both[k].bytes[i] != ']';
+
              i++)
           both[k].bytes[i] = '0';
+
   return a.size == b.size && !memcmp(a.bytes, b.bytes, a.size);
 }
 
@@ -278,6 +290,7 @@ static void grain_options(void) {
   wrong[0].abi_version = RMR_PDF_OPTIONS_ABI + 1;
   wrong[1].struct_size = offsetof(rmr_pdf_options, grain);
   wrong[2].grain = RMR_PDF_GRAIN_GROUP + 1;
+
   for (size_t i = 0; i < 3; i++) {
     rmr_error error = {0};
     CHECK(rmr_linux_pdf_with_options(plans, 1, 1, nullptr, &wrong[i], nullptr,
@@ -295,6 +308,7 @@ static void grain_options(void) {
   OK(rmr_linux_pdf(pages, 4, 1, nullptr, nullptr, nullptr, &pdf, nullptr));
   FPDF_DOCUMENT doc = FPDF_LoadMemDocument64(pdf.bytes, pdf.size, nullptr);
   CHECK(doc && FPDF_GetPageCount(doc) == 4);
+
   for (int i = 0; i < 4; i++) {
     FPDF_PAGE page = FPDF_LoadPage(doc, i);
     CHECK(page);
@@ -307,6 +321,7 @@ static void grain_options(void) {
     FPDFBitmap_Destroy(bm);
     FPDF_ClosePage(page);
   }
+
   FPDF_CloseDocument(doc);
   rmr_buffer_free(&pdf);
   rmr_buffer_free(&plain);
@@ -318,6 +333,8 @@ static void grain_options(void) {
   rmr_plan_free(plan);
 }
 
+/* Checks that an import kept two pages, the attachment and the signature with
+ * its contents bytes. */
 static void preserved_objects(FPDF_DOCUMENT doc) {
   CHECK(FPDF_GetPageCount(doc) == 2);
   CHECK(FPDFDoc_GetAttachmentCount(doc) == 1);
@@ -353,27 +370,38 @@ static void preserved_objects(FPDF_DOCUMENT doc) {
   CHECK(FPDFBookmark_GetFirstChild(doc, nullptr));
 }
 
+/* Reports whether the object or a child carries an ActualText mark whose value
+ * is the UTF-16 thumbs-up emoji, recursing at most 16 levels. */
 static bool has_actual_text(FPDF_PAGEOBJECT object, unsigned depth) {
   CHECK(depth < 16);
   const unsigned char expected[] = {0xfe, 0xff, 0xd8, 0x3d, 0xdc,
                                     0x4d, 0xd8, 0x3c, 0xdf, 0xfd};
+
   for (int i = 0; i < FPDFPageObj_CountMarks(object); i++) {
     FPDF_PAGEOBJECTMARK mark = FPDFPageObj_GetMark(object, (unsigned long)i);
     unsigned char bytes[32];
     unsigned long length = 0;
+
     if (FPDFPageObjMark_GetParamBlobValue(mark, "ActualText", bytes,
                                           sizeof bytes, &length) &&
         length == sizeof expected && !memcmp(bytes, expected, sizeof expected))
       return true;
   }
+
   if (FPDFPageObj_GetType(object) == FPDF_PAGEOBJ_FORM)
+
     for (int i = 0; i < FPDFFormObj_CountObjects(object); i++)
+
       if (has_actual_text(FPDFFormObj_GetObject(object, (unsigned long)i),
                           depth + 1))
         return true;
+
   return false;
 }
 
+/* Imports a source page whose text has ActualText for an astral character and
+ * checks that the mark survives into the output PDF, rendering a preview when
+ * asked. */
 static void imported_actual_text(const char* preview) {
   fixture f = {0};
   add(&f, "%%PDF-1.7\n");
@@ -390,7 +418,9 @@ static void imported_actual_text(const char* preview) {
 
   size_t start = f.n;
   add(&f, "xref\n0 6\n0000000000 65535 f \n");
+
   for (size_t i = 1; i < 6; i++) add(&f, "%010zu 00000 n \n", f.offsets[i]);
+
   add(&f, "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n",
       start);
 
@@ -407,6 +437,7 @@ static void imported_actual_text(const char* preview) {
 
   for (unsigned route = 0; route < 3; route++) {
     rmr_buffer pdf = {0};
+
     if (route)
       OK(rmr_linux_pdf_incremental(src, &page, 1, nullptr, nullptr, nullptr,
                                    &pdf, nullptr, nullptr));
@@ -427,8 +458,10 @@ static void imported_actual_text(const char* preview) {
     FPDF_PAGE native = FPDF_LoadPage(doc, 0);
     CHECK(native);
     bool found = false;
+
     for (int i = 0; i < FPDFPage_CountObjects(native); i++)
       found |= has_actual_text(FPDFPage_GetObject(native, i), 0);
+
     CHECK(found);
     FPDF_ClosePage(native);
     FPDF_CloseDocument(doc);
@@ -455,6 +488,8 @@ static void imported_actual_text(const char* preview) {
   rmr_linux_pdf_source_free(src);
 }
 
+/* Builds a source PDF whose page has a widget annotation spread over two
+ * objects, as an incremental update would leave it. */
 static fixture split_widget_source(void) {
   fixture f = source(false);
   char* last = strstr(f.bytes, "startxref");
@@ -476,7 +511,9 @@ static fixture split_widget_source(void) {
 
   size_t x = f.n;
   add(&f, "xref\n6 3\n");
+
   for (unsigned i = 6; i <= 8; i++) add(&f, "%010zu 00000 n \n", f.offsets[i]);
+
   add(&f, "17 2\n%010zu 00000 n \n%010zu 00000 n \n", f.offsets[17],
       f.offsets[18]);
   add(&f, "trailer\n<< /Size 19 /Prev %zu >>\nstartxref\n%zu\n%%%%EOF\n",
@@ -484,6 +521,9 @@ static fixture split_widget_source(void) {
   return f;
 }
 
+/* Selects pages 1, 0, 0 from a source PDF with rmr_pdf_select_pages and checks
+ * the pages and objects of the result, using the split widget source when split
+ * is true. */
 static void selected_objects_case(bool split) {
   fixture f = split ? split_widget_source() : source(false);
   const size_t indices[] = {1, 0, 0};
@@ -506,6 +546,7 @@ static void selected_objects_case(bool split) {
     CHECK(page);
     CHECK(FPDFPage_GetRotation(page) == (i == 0 ? 1 : 0));
     CHECK(FPDFPage_GetAnnotCount(page) == (i == 0 ? (split ? 1 : 0) : 2));
+
     if (i) {
       FPDF_ANNOTATION a = FPDFPage_GetAnnot(page, 0);
       unsigned short value[32] = {0};
@@ -519,6 +560,7 @@ static void selected_objects_case(bool split) {
       CHECK(value[0] == 'A' && value[5] == 'e');
       FPDFPage_CloseAnnot(a);
     }
+
     FPDF_ClosePage(page);
   }
 
@@ -563,6 +605,8 @@ static void selected_objects_case(bool split) {
   rmr_buffer_free(&output);
 }
 
+/* Selects pages from a source PDF with several annotations and checks which
+ * annotations the result keeps. */
 static void selected_annotations(void) {
   fixture f = source(false);
   size_t previous =
@@ -598,8 +642,10 @@ static void selected_annotations(void) {
   size_t x = f.n;
   add(&f, "xref\n3 1\n%010zu 00007 n \n9 1\n%010zu 00000 n \n17 4\n",
       f.offsets[3], f.offsets[9]);
+
   for (unsigned i = 17; i <= 20; i++)
     add(&f, "%010zu 00000 n \n", f.offsets[i]);
+
   add(&f, "trailer\n<< /Size 21 /Prev %zu >>\nstartxref\n%zu\n%%%%EOF\n",
       previous, x);
 
@@ -658,6 +704,8 @@ static void selected_annotations(void) {
   rmr_buffer_free(&output);
 }
 
+/* Opens a two-page source PDF and pins its page count and the overlay of a plan
+ * on it. */
 static void pdf_source(void) {
   fixture f = source(false);
   rmr_linux_pdf_source* src = nullptr;
@@ -668,6 +716,7 @@ static void pdf_source(void) {
 
   rmr_plan* plan = rectangle((rmr_color){1, 0, 0, 1}, RMR_BLEND_NORMAL);
   rmr_pdf_page pages[2];
+
   for (size_t i = 0; i < 2; i++)
     pages[i] = (rmr_pdf_page){.marks = plan,
                               .sheet = {.width = 200,
@@ -740,9 +789,12 @@ static rmr_buffer blank_source(size_t count) {
   offsets[2] = n;
   n += (size_t)snprintf(bytes + n, capacity - n,
                         "2 0 obj\n<< /Type /Pages /Count %zu /Kids [", count);
+
   for (size_t i = 0; i < count; i++)
     n += (size_t)snprintf(bytes + n, capacity - n, "%zu 0 R ", i + 3);
+
   n += (size_t)snprintf(bytes + n, capacity - n, "] >>\nendobj\n");
+
   for (size_t i = 0; i < count; i++) {
     offsets[i + 3] = n;
     n += (size_t)snprintf(bytes + n, capacity - n,
@@ -750,12 +802,15 @@ static rmr_buffer blank_source(size_t count) {
                           "[0 0 200 200] >>\nendobj\n",
                           i + 3);
   }
+
   size_t x = n;
   n += (size_t)snprintf(bytes + n, capacity - n,
                         "xref\n0 %zu\n0000000000 65535 f \n", count + 3);
+
   for (size_t i = 1; i < count + 3; i++)
     n += (size_t)snprintf(bytes + n, capacity - n, "%010zu 00000 n \n",
                           offsets[i]);
+
   n += (size_t)snprintf(bytes + n, capacity - n,
                         "trailer\n<< /Size %zu /Root 1 0 R >>\nstartxref\n%zu\n"
                         "%%%%EOF\n",
@@ -772,8 +827,10 @@ static rmr_plan* grain_marks(size_t page) {
   static uint8_t bits[MASKS][32];
   static rmr_element paths[MASKS][5];
   static rmr_draw draws[MASKS];
+
   for (size_t i = 0; i < MASKS; i++) {
     for (size_t k = 0; k < 32; k++) bits[i][k] = (uint8_t)(i * 31 + k * 7);
+
     bits[i][0] = (uint8_t)i;
     bits[i][1] = (uint8_t)(i >> 8);
     bits[i][2] = (uint8_t)page;
@@ -789,6 +846,7 @@ static rmr_plan* grain_marks(size_t page) {
                           .color = {0.2, 0.2, 0.6, 1},
                           .mask = {bits[i], 16, 16, 2, {x, y, 5, 16}}};
   }
+
   rmr_plan* p = nullptr;
   OK(rmr_plan_create(draws, MASKS, (rmr_rect){-100, 0, 200, 200}, nullptr, &p,
                      nullptr));
@@ -806,7 +864,9 @@ static void streamed_overlays(void) {
   OK(rmr_linux_pdf_source_create(pdf.bytes, pdf.size, nullptr, &src, &error));
   rmr_plan* marks[PAGES];
   rmr_pdf_page pages[PAGES];
+
   for (size_t i = 0; i < PAGES; i++) marks[i] = grain_marks(i);
+
   for (size_t i = 0; i < PAGES; i++)
     pages[i] = (rmr_pdf_page){.marks = marks[i],
                               .sheet = {.width = 200,
@@ -816,8 +876,10 @@ static void streamed_overlays(void) {
                               .source_page = i,
                               .has_source = true,
                               .source_visible = true};
+
   rmr_limits limits = rmr_limits_default();
   limits.maximum_plan_bytes = 4 << 20;
+
   for (int fresh = 0; fresh < 2; fresh++) {
     rmr_buffer out = {0};
     rmr_status s =
@@ -825,7 +887,9 @@ static void streamed_overlays(void) {
                                         nullptr, &out, &error)
               : rmr_linux_pdf_incremental(src, pages, PAGES, &limits, nullptr,
                                           nullptr, &out, nullptr, &error);
+
     if (s != RMR_OK) fprintf(stderr, "%s\n", error.message);
+
     OK(s);
     CHECK(out.size - pdf.size > limits.maximum_plan_bytes);
     FPDF_DOCUMENT doc = FPDF_LoadMemDocument64(out.bytes, out.size, nullptr);
@@ -833,11 +897,15 @@ static void streamed_overlays(void) {
     FPDF_CloseDocument(doc);
     rmr_buffer_free(&out);
   }
+
   for (size_t i = 0; i < PAGES; i++) rmr_plan_free(marks[i]);
+
   rmr_linux_pdf_source_free(src);
   rmr_buffer_free(&pdf);
 }
 
+/* Draws raster images of two formats clipped to a square and checks the result.
+ */
 static void images(void) {
   rmr_element clip[] = {{.kind = RMR_MOVE, .end = {0, 0}},
                         {.kind = RMR_LINE, .end = {8, 0}},
@@ -861,10 +929,12 @@ static void images(void) {
     CHECK(b.pixels[1 * b.stride + 1 * 4] > 220);
     CHECK(b.pixels[1 * b.stride + 6 * 4 + 1] > 220);
     CHECK(b.pixels[6 * b.stride + 1 * 4 + 2] > 220);
+
     if (!format) {
       CHECK(b.pixels[6 * b.stride + 6 * 4 + 3] == 128);
       CHECK(b.pixels[6 * b.stride + 6 * 4] == 128);
     }
+
     rmr_bitmap_free(&b);
 
     const rmr_plan* plans[] = {p};
@@ -890,6 +960,8 @@ static void images(void) {
   }
 }
 
+/* Builds a one-page source PDF with the given /Rotate value, with a crop box
+ * when crop is true. */
 static fixture rotated(int rotate, bool crop) {
   fixture f = {0};
   add(&f, "%%PDF-1.7\n");
@@ -910,14 +982,19 @@ static fixture rotated(int rotate, bool crop) {
 
   size_t start = f.n;
   add(&f, "xref\n0 6\n0000000000 65535 f \n");
+
   for (size_t i = 1; i < 6; i++) add(&f, "%010zu 00000 n \n", f.offsets[i]);
+
   add(&f, "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n",
       start);
   return f;
 }
 
+/* Pins that overlaying a plan on pages rotated by 0, 90, 180 and 270 degrees,
+ * with and without a crop box, lands where the page shows it. */
 static void rotations(void) {
   for (int rotation = 0; rotation < 360; rotation += 90)
+
     for (int crop = 0; crop < 2; crop++) {
       fixture f = rotated(rotation, crop != 0);
       rmr_linux_pdf_source* source_pdf = nullptr;
@@ -985,6 +1062,7 @@ static void rotations(void) {
       size_t diff = 0;
 
       for (size_t k = 0; k < 60 * 60 * 4; k++)
+
         if (abs((int)aa[k] - (int)ab[k]) > 2) diff++;
 
       CHECK(diff < 100);
@@ -1001,6 +1079,8 @@ static void rotations(void) {
     }
 }
 
+/* Builds a two-page source PDF with an outline, a named destination and link
+ * annotations. */
 static fixture navigation_fixture(void) {
   fixture f = {0};
   add(&f, "%%PDF-1.7\n");
@@ -1035,12 +1115,16 @@ static fixture navigation_fixture(void) {
 
   size_t start = f.n;
   add(&f, "xref\n0 11\n0000000000 65535 f \n");
+
   for (size_t i = 1; i < 11; i++) add(&f, "%010zu 00000 n \n", f.offsets[i]);
+
   add(&f, "trailer\n<< /Size 11 /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n",
       start);
   return f;
 }
 
+/* Pins that links, named destinations and the outline of a source PDF survive
+ * an overlay. */
 static void navigation_test(void) {
   fixture f = navigation_fixture();
   rmr_linux_pdf_source* src = nullptr;
@@ -1052,6 +1136,7 @@ static void navigation_test(void) {
                      nullptr));
 
   rmr_pdf_page pages[2];
+
   for (size_t i = 0; i < 2; i++)
     pages[i] = (rmr_pdf_page){.marks = empty,
                               .sheet = {200, 200, {2, 0, 0, -2, 0, 200}},
@@ -1081,6 +1166,7 @@ static void navigation_test(void) {
     FPDF_BOOKMARK child = FPDFBookmark_GetFirstChild(doc, root);
     CHECK(child);
     FPDF_DEST dest = FPDFBookmark_GetDest(doc, child);
+
     if (count == 2) {
       CHECK(dest && FPDFDest_GetDestPageIndex(doc, dest) == 0);
       FPDF_PAGE page = FPDF_LoadPage(doc, 1);
@@ -1088,6 +1174,7 @@ static void navigation_test(void) {
       int pos = 0;
       FPDF_LINK link;
       size_t n = 0;
+
       while (FPDFLink_Enumerate(page, &pos, &link)) {
         dest = FPDFLink_GetDest(doc, link);
         CHECK(dest && FPDFDest_GetDestPageIndex(doc, dest) == 0);
@@ -1097,9 +1184,11 @@ static void navigation_test(void) {
         CHECK(hx && hy && fabs(x - 160) < .01 && fabs(y - 140) < .01);
         n++;
       }
+
       CHECK(n == 2);
       FPDF_ClosePage(page);
     } else
+
       CHECK(!dest);
 
     FPDF_CloseDocument(doc);
@@ -1110,6 +1199,8 @@ static void navigation_test(void) {
   rmr_linux_pdf_source_free(src);
 }
 
+/* Pins how a plan with a curved clip contour with a hole is drawn on a source
+ * page. */
 static void contour_test(void) {
   fixture f = rotated(0, false);
   rmr_element clip[] = {{.kind = RMR_MOVE, .end = {10, 10}},
@@ -1191,6 +1282,7 @@ static rmr_plan* erased_marks(bool only_kept) {
                                {.kind = RMR_CLOSE}};
   static rmr_path_view covering[] = {{whole, 5}}, leftward[] = {{left, 5}};
   static uint8_t bits[3][4 * 24];
+
   for (size_t k = 0; k < sizeof bits; k++)
     bits[k / sizeof *bits][k % sizeof *bits] = (uint8_t)(k * 37 + 11);
 
@@ -1198,6 +1290,7 @@ static rmr_plan* erased_marks(bool only_kept) {
   size_t count = 0;
   draws[count++] = (rmr_draw){
       .path = {witness, 5}, .mode = RMR_FILL, .color = {.1, .2, .6, 1}};
+
   if (!only_kept) {
     draws[count++] =
         (rmr_draw){.path = {band, 5},
@@ -1231,6 +1324,7 @@ static rmr_plan* erased_marks(bool only_kept) {
                                 .erasers = covering,
                                 .eraser_count = 1};
   }
+
   draws[count++] = (rmr_draw){.path = {half, 5},
                               .mode = RMR_FILL,
                               .color = {0, 0, 0, 1},
@@ -1274,6 +1368,7 @@ static void erased_away(void) {
   rmr_plan* plans[2] = {erased_marks(false), erased_marks(true)};
   rmr_bitmap bitmaps[2] = {0};
   uint8_t* pages[2] = {0};
+
   for (size_t i = 0; i < 2; i++) {
     OK(rmr_linux_bitmap(plans[i], 2.37, (rmr_color){1, 1, 1, 1}, nullptr,
                         nullptr, nullptr, &bitmaps[i], nullptr));
@@ -1283,11 +1378,13 @@ static void erased_away(void) {
     pages[i] = erased_raster(pdf, 400);
     rmr_buffer_free(&pdf);
   }
+
   CHECK(bitmaps[0].stride == bitmaps[1].stride &&
         bitmaps[0].height == bitmaps[1].height);
   CHECK(!memcmp(bitmaps[0].pixels, bitmaps[1].pixels,
                 bitmaps[0].stride * bitmaps[0].height));
   CHECK(!memcmp(pages[0], pages[1], (size_t)400 * 400 * 4));
+
   for (size_t i = 0; i < 2; i++) {
     rmr_bitmap_free(&bitmaps[i]);
     free(pages[i]);
@@ -1295,6 +1392,8 @@ static void erased_away(void) {
   }
 }
 
+/* Runs the graphics, image, PDF source, overlay, rotation, navigation and
+ * contour cases, with the PDF fixtures named by --pdf-fixtures when given. */
 int main(int argc, char** argv) {
   argv = test_arguments(argc, argv);
   CHECK(argc == 1 || (argc == 3 && !strcmp(argv[1], "--pdf-fixtures")));

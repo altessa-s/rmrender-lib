@@ -5,11 +5,14 @@
 #include "../backends/linux/rmr_hvar.h"
 #include "test.h"
 
+/* Writes value as an n-byte big-endian number at offset at. */
 static void put(uint8_t* b, size_t at, uint32_t value, unsigned n) {
   for (unsigned i = 0; i < n; i++)
     b[at + n - i - 1] = (uint8_t)(value >> (i * 8));
 }
 
+/* Builds an HVAR table with 16-bit or 32-bit offsets and a delta-set index
+ * mapping when mapping is not negative, and returns its length. */
 static size_t fixture(uint8_t b[128], bool wide, int mapping) {
   memset(b, 0, 128);
   put(b, 0, 0x10000, 4);
@@ -54,9 +57,13 @@ static size_t fixture(uint8_t b[128], bool wide, int mapping) {
   return at;
 }
 
+/* Pins rmr_hvar_delta for narrow and wide delta sets, with and without an index
+ * mapping, at positive and negative coordinates. */
 int main(void) {
   uint8_t bytes[128], changed[128];
+
   for (int wide = 0; wide < 2; wide++)
+
     for (int mapping = -1; mapping <= 1; mapping++) {
       size_t size = fixture(bytes, wide != 0, mapping);
       rmr_ot_bytes b = {bytes, size};
@@ -75,6 +82,7 @@ int main(void) {
 
       coord = 16384;
       CHECK(rmr_hvar_delta(b, 1, &coord, 1, &delta) && delta == 5);
+
       if (mapping >= 0)
         CHECK(rmr_hvar_delta(b, UINT32_MAX, &coord, 1, &delta) && delta == 5);
       else
@@ -86,10 +94,12 @@ int main(void) {
       /* Corrupt offsets, counts, region indices and packed map fields.
        * Successful parses must stay finite; rejected parses preserve output. */
       for (size_t i = 0; i < size; i++)
+
         for (unsigned value = 0; value < 256; value++) {
           memcpy(changed, bytes, size);
           changed[i] = (uint8_t)value;
           delta = 123;
+
           if (rmr_hvar_delta((rmr_ot_bytes){changed, size}, 0, &coord, 1,
                              &delta))
             CHECK(isfinite(delta));
@@ -97,5 +107,6 @@ int main(void) {
             CHECK(delta == 123);
         }
     }
+
   return 0;
 }

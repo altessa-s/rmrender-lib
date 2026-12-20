@@ -7,6 +7,8 @@
 #include "rmr_internal.h"
 #include "test.h"
 
+/* Text measure stub that reports the byte count as the width and counts the
+ * call. */
 static rmr_status measure(void* context, const char* utf8, size_t size,
                           double font_size, rmr_text_metrics* out) {
   (void)utf8;
@@ -16,6 +18,7 @@ static rmr_status measure(void* context, const char* utf8, size_t size,
   return RMR_OK;
 }
 
+/* Text measure stub that fails. */
 static rmr_status bad_measure(void* context, const char* utf8, size_t size,
                               double font_size, rmr_text_metrics* out) {
   (void)context;
@@ -26,25 +29,30 @@ static rmr_status bad_measure(void* context, const char* utf8, size_t size,
   return RMR_OK;
 }
 
+/* Backend begin stub that counts the call. */
 static rmr_status backend_begin(void* ctx, rmr_rect viewport) {
   (void)viewport;
   ++*(int*)ctx;
   return RMR_OK;
 }
 
+/* Backend draw stub that accepts every draw. */
 static rmr_status backend_draw(void* ctx, const rmr_draw* d) {
   (void)ctx;
   (void)d;
   return RMR_OK;
 }
 
+/* Backend end stub that accepts the end of the plan. */
 static rmr_status backend_end(void* ctx) {
   (void)ctx;
   return RMR_OK;
 }
 
+/* Backend abort stub that does nothing. */
 static void backend_abort(void* ctx) { (void)ctx; }
 
+/* Builds the plan of template t at 100 by 100 with the text provider. */
 static rmr_status build(const rmr_template* t,
                         const rmr_text_provider* provider, rmr_plan** out) {
   return rmr_template_plan_with_text(
@@ -52,6 +60,8 @@ static rmr_status build(const rmr_template* t,
       (rmr_rect){-50, 0, 100, 100}, provider, nullptr, out, nullptr);
 }
 
+/* Pins how template text is measured and placed from a text provider, including
+ * the error code and index when the provider fails. */
 int main(void) {
   const char json[] =
       "{\"name\":\"Own\",\"constants\":[{\"textWidth\":100}],\"items\":[{"
@@ -142,16 +152,20 @@ int main(void) {
 
   label.text.has_font_size = false;
   size_t attempts = 0;
+
   for (; attempts < 100; attempts++) {
     rmr_test_fail_after(attempts);
     p = nullptr;
     rmr_status s = build(&model, &provider, &p);
+
     if (s == RMR_OK) {
       rmr_plan_free(p);
       break;
     }
+
     CHECK(s == RMR_ERR_OUT_OF_MEMORY && !p);
   }
+
   rmr_test_fail_after(SIZE_MAX);
   CHECK(attempts > 2 && attempts < 100);
 
@@ -167,11 +181,13 @@ int main(void) {
   /* Six built-ins plus 250 constants leave no extra binding slot. */
   char names[250][16];
   rmr_template_constant constants[250] = {0};
+
   for (size_t i = 0; i < 250; i++) {
     snprintf(names[i], sizeof names[i], "k%zu", i);
     constants[i] =
         (rmr_template_constant){names[i], strlen(names[i]), {.number = 1}};
   }
+
   model.constants = constants;
   model.constant_count = 250;
   p = nullptr;

@@ -10,12 +10,17 @@
 #include <rmrender/apple.h>
 #endif
 
+/* Skips with code 77 when the linked rm_lines lacks pen tool 22, otherwise
+ * reads the masked eraser capture argv[1] and checks that its strokes render.
+ */
 int main(int argc, char** argv) {
   CHECK(argc == 2);
+
   if (!rm_pen_tool_is_eraser((rm_pen_tool)22)) {
     puts("Skipping masked eraser fixture: linked RMLines lacks tool 22");
     return 77;
   }
+
   FILE* file = fopen(argv[1], "rb");
   CHECK(file);
   uint8_t bytes[4096];

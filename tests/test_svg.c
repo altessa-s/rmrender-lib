@@ -9,12 +9,15 @@
 #include "svg_check.h"
 #include "test.h"
 
+/* Stand-in text and raster services for the SVG output: how often each was
+ * called, the sheet it saw and the status to fail with. */
 typedef struct {
-  size_t texts, rasters;
-  rmr_sheet sheet;
-  rmr_status fail;
+  size_t texts, rasters; /* Number of text and raster calls. */
+  rmr_sheet sheet;       /* The sheet the provider saw. */
+  rmr_status fail;       /* The status the provider returns. */
+  /* Whether the text outline the provider returns lacks its move. */
   bool missing_move;
-  size_t row_padding;
+  size_t row_padding; /* Padding added to each raster row. */
 } services;
 
 /* Test text outline: a unit-high box per byte along the baseline. */
@@ -23,10 +26,13 @@ static rmr_status box_text(void* context, const rmr_text_view* text,
   (void)limits;
   services* s = context;
   s->texts++;
+
   if (s->fail != RMR_OK) return s->fail;
 
   rmr_element* e = calloc(5, sizeof *e);
+
   if (!e) return RMR_ERR_OUT_OF_MEMORY;
+
   rmr_point o = text->origin;
   double w = (double)text->size * text->font_size / 2;
   e[0] = (rmr_element){.kind = s->missing_move ? RMR_LINE : RMR_MOVE,
@@ -53,8 +59,11 @@ static rmr_status gray_raster(void* context, const rmr_plan* plan,
   size_t w = (size_t)sheet->width, h = (size_t)sheet->height;
   size_t stride = w * 4 + s->row_padding;
   uint8_t* pixels = malloc(stride * h);
+
   if (!pixels) return RMR_ERR_OUT_OF_MEMORY;
+
   for (size_t i = 0; i < stride * h; i++) pixels[i] = (i % 4 == 3) ? 255 : 128;
+
   *out = (rmr_bitmap){pixels, w, h, stride};
   return RMR_OK;
 }
@@ -156,29 +165,40 @@ static rmr_plan* every_kind(void) {
 /* Whether the page contains needle. */
 static bool has(const rmr_buffer* page, const char* needle) {
   size_t n = strlen(needle);
+
   for (size_t i = 0; i + n <= page->size; i++)
+
     if (!memcmp(page->bytes + i, needle, n)) return true;
+
   return false;
 }
 
 /* Counts occurrences of needle in the page. */
 static size_t count(const rmr_buffer* page, const char* needle) {
   size_t n = strlen(needle), found = 0;
+
   for (size_t i = 0; i + n <= page->size; i++)
+
     if (!memcmp(page->bytes + i, needle, n)) found++;
+
   return found;
 }
 
+/* Number of cancel polls to pass before cancel_later reports cancellation. */
 static size_t cancel_after;
 
 /* Cancels once cancel_after earlier checks have passed. */
 static bool cancel_later(void* context) {
   (void)context;
+
   if (!cancel_after) return true;
+
   cancel_after--;
   return false;
 }
 
+/* Pins the elements, attributes and ordering of the SVG written for a plan that
+ * holds every kind of draw. */
 static void structure(void) {
   rmr_plan* plan = every_kind();
   rmr_sheet sheet = {200, 200, {2, 0, 0, -2, 64, 190}};
@@ -253,6 +273,8 @@ static void structure(void) {
   rmr_plan_free(plan);
 }
 
+/* Pins the SVG output contract: service failures, limits and cancellation are
+ * reported and leave no partial pages. */
 static void contract(void) {
   rmr_plan* plan = every_kind();
   rmr_plan* simple = rectangle((rmr_color){0, 0, 0, 1}, RMR_BLEND_NORMAL);
@@ -356,19 +378,24 @@ static void contract(void) {
                                        cancel_later, nullptr, &kept, &error);
     CHECK(status == RMR_ERR_CANCELLED);
   }
+
   CHECK(kept.pages == (rmr_buffer*)1 && kept.count == 9);
 
   /* Allocation failures leave the output unchanged until success. */
   size_t failure = 0;
+
   for (;; failure++) {
     rmr_test_fail_after(failure);
     rmr_status status = rmr_svg_sheets(plans, &sheet, 1, &provider, 0, nullptr,
                                        nullptr, nullptr, &kept, &error);
     rmr_test_fail_after(SIZE_MAX);
+
     if (status == RMR_OK) break;
+
     CHECK(status == RMR_ERR_OUT_OF_MEMORY);
     CHECK(kept.pages == (rmr_buffer*)1 && kept.count == 9);
   }
+
   CHECK(failure > 5);
   CHECK(kept.count == 1);
   rmr_svg_pages_free(&kept);
@@ -377,6 +404,7 @@ static void contract(void) {
   rmr_plan_free(plan);
 }
 
+/* Runs the SVG structure and contract cases. */
 int main(void) {
   structure();
   contract();

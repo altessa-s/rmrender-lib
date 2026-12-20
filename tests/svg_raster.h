@@ -17,18 +17,24 @@
 static const char* svg_rasterizer(void) {
 #ifdef _WIN32
   const char* tool = nullptr;
+
   if (system("where rsvg-convert >NUL 2>&1") == 0)
     tool = "rsvg-convert";
   else if (system("where resvg >NUL 2>&1") == 0)
     tool = "resvg";
+
   char path[512], alias[512];
+
   if (tool && svg_temporary((const uint8_t*)"", 0, path, sizeof path, "")) {
     bool ascii = svg_tool_path(path, alias, sizeof alias);
     svg_remove(path);
+
     if (ascii) return tool;
+
     printf("note: %s skipped; the temporary directory has no ASCII path\n",
            tool);
   }
+
   return nullptr;
 #else
   if (system("command -v rsvg-convert >/dev/null 2>&1") == 0)
@@ -47,16 +53,22 @@ static uint8_t* svg_read(const char* path, size_t* size) {
   FILE* f = fopen(path, "rb");
 #endif
   if (!f) return nullptr;
+
   size_t capacity = 1 << 16, used = 0;
   uint8_t* bytes = malloc(capacity);
+
   for (size_t n; bytes && (n = fread(bytes + used, 1, capacity - used, f));) {
     used += n;
+
     if (used == capacity) {
       uint8_t* grown = realloc(bytes, capacity *= 2);
+
       if (!grown) free(bytes);
+
       bytes = grown;
     }
   }
+
   fclose(f);
   *size = used;
   return bytes;
@@ -77,19 +89,25 @@ static uint8_t svg_paeth(int a, int b, int c) {
 /* Decodes a non-interlaced 8-bit RGB/RGBA PNG to straight RGBA8. */
 static bool svg_png_decode(const uint8_t* png, size_t size, rmr_bitmap* out) {
   if (size < 33 || memcmp(png, "\x89PNG\r\n\x1a\n", 8)) return false;
+
   size_t width = svg_u32(png + 16), height = svg_u32(png + 20);
   uint8_t depth = png[24], type = png[25];
+
   if (depth != 8 || (type != 6 && type != 2) || png[28]) return false;
+
   size_t channels = type == 6 ? 4 : 3, row = width * channels;
 
   uint8_t* packed = malloc(size);
   size_t packed_size = 0;
+
   for (size_t at = 8; at + 12 <= size;) {
     size_t length = svg_u32(png + at);
+
     if (!memcmp(png + at + 4, "IDAT", 4)) {
       memcpy(packed + packed_size, png + at + 8, length);
       packed_size += length;
     }
+
     at += length + 12;
   }
 
@@ -100,12 +118,15 @@ static bool svg_png_decode(const uint8_t* png, size_t size, rmr_bitmap* out) {
   free(packed);
 
   uint8_t* pixels = calloc(width * height, 4);
+
   for (size_t y = 0; ok && y < height; y++) {
     uint8_t* line = raw + y * (row + 1) + 1;
     const uint8_t* above = y ? raw + (y - 1) * (row + 1) + 1 : nullptr;
+
     for (size_t x = 0; x < row; x++) {
       int a = x >= channels ? line[x - channels] : 0, b = above ? above[x] : 0,
           c = above && x >= channels ? above[x - channels] : 0;
+
       switch (line[-1]) {
         case 1:
           line[x] = (uint8_t)(line[x] + a);
@@ -121,17 +142,21 @@ static bool svg_png_decode(const uint8_t* png, size_t size, rmr_bitmap* out) {
           break;
       }
     }
+
     for (size_t x = 0; x < width; x++) {
       memcpy(pixels + (y * width + x) * 4, line + x * channels, channels);
+
       if (channels == 3) pixels[(y * width + x) * 4 + 3] = 255;
     }
   }
 
   free(raw);
+
   if (!ok) {
     free(pixels);
     return false;
   }
+
   *out = (rmr_bitmap){pixels, width, height, width * 4};
   return true;
 }
@@ -141,11 +166,16 @@ static bool svg_png_decode(const uint8_t* png, size_t size, rmr_bitmap* out) {
                                                const uint8_t* data,
                                                size_t size) {
   for (unsigned i = 0; i < 4; i++) at[i] = (uint8_t)(size >> (24 - 8 * i));
+
   memcpy(at + 4, type, 4);
+
   if (size) memcpy(at + 8, data, size);
+
   uLong crc = crc32(0, at + 4, (uInt)size + 4);
+
   for (unsigned i = 0; i < 4; i++)
     at[8 + size + i] = (uint8_t)(crc >> (24 - 8 * i));
+
   return at + 12 + size;
 }
 
@@ -154,7 +184,9 @@ static bool svg_png_decode(const uint8_t* png, size_t size, rmr_bitmap* out) {
 [[maybe_unused]] static rmr_buffer svg_png_quadrants(size_t side) {
   size_t row = side * 4 + 1, raw_size = row * side;
   uint8_t* raw = calloc(raw_size, 1);
+
   for (size_t y = 0; y < side; y++)
+
     for (size_t x = 0; x < side; x++) {
       uint8_t* p = raw + y * row + 1 + x * 4;
       bool right = x >= side / 2, bottom = y >= side / 2;
@@ -170,8 +202,10 @@ static bool svg_png_decode(const uint8_t* png, size_t size, rmr_bitmap* out) {
   free(raw);
 
   uint8_t header[13] = {0, 0, 0, 0, 0, 0, 0, 0, 8, 6, 0, 0, 0};
+
   for (unsigned i = 0; i < 4; i++)
     header[i] = header[4 + i] = (uint8_t)(side >> (24 - 8 * i));
+
   uint8_t* png = malloc(8 + 25 + 12 + packed_size + 12);
   memcpy(png, "\x89PNG\r\n\x1a\n", 8);
   uint8_t* at = svg_png_chunk(png + 8, "IHDR", header, sizeof header);
@@ -185,8 +219,10 @@ static bool svg_png_decode(const uint8_t* png, size_t size, rmr_bitmap* out) {
 static bool svg_rasterize(const char* tool, const rmr_buffer* svg, size_t width,
                           size_t height, rmr_bitmap* out) {
   char input[512], output[512], command[1400];
+
   if (!svg_temporary(svg->bytes, svg->size, input, sizeof input, ".svg"))
     return false;
+
   if (!svg_temporary((const uint8_t*)"", 0, output, sizeof output, ".png")) {
     svg_remove(input);
     return false;
@@ -195,12 +231,14 @@ static bool svg_rasterize(const char* tool, const rmr_buffer* svg, size_t width,
 #ifdef _WIN32
   /* The tools take narrow arguments: pass the ASCII aliases. */
   char input_alias[512], output_alias[512];
+
   if (!svg_tool_path(input, input_alias, sizeof input_alias) ||
       !svg_tool_path(output, output_alias, sizeof output_alias)) {
     svg_remove(input);
     svg_remove(output);
     return false;
   }
+
   const char* resvg_format =
       "resvg --background white -w %zu -h %zu \"%s\" \"%s\"";
   const char* rsvg_format =
@@ -216,6 +254,7 @@ static bool svg_rasterize(const char* tool, const rmr_buffer* svg, size_t width,
   else
     snprintf(command, sizeof command, rsvg_format, width, height, output_alias,
              input_alias);
+
   bool ok = system(command) == 0;
 
   size_t size = 0;
@@ -228,6 +267,8 @@ static bool svg_rasterize(const char* tool, const rmr_buffer* svg, size_t width,
   return ok;
 }
 
+/* How far two rasters are apart: the mean absolute channel difference and the
+ * share of strongly different pixels. */
 typedef struct {
   double mean;   /* mean absolute channel difference, 0..255 */
   double strong; /* share of pixels differing by more than 64 in a channel */
@@ -237,18 +278,24 @@ typedef struct {
 static svg_difference svg_compare(const rmr_bitmap* a, const rmr_bitmap* b) {
   double total = 0;
   size_t strong = 0;
+
   for (size_t y = 0; y < a->height; y++)
+
     for (size_t x = 0; x < a->width; x++) {
       const uint8_t* p = a->pixels + y * a->stride + x * 4;
       const uint8_t* q = b->pixels + y * b->stride + x * 4;
       int largest = 0;
+
       for (size_t c = 0; c < 3; c++) {
         int d = abs((int)p[c] - (int)q[c]);
         total += d;
+
         if (d > largest) largest = d;
       }
+
       if (largest > 64) strong++;
     }
+
   double pixels = (double)(a->width * a->height);
   return (svg_difference){total / (pixels * 3), (double)strong / pixels};
 }

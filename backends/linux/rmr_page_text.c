@@ -23,7 +23,9 @@ static rmr_status page_build(const rm_page* page, rmr_point canvas,
   rmr_page_resources resources =
       given_resources ? *given_resources : (rmr_page_resources){0};
   rmr_text_provider template_text = rmr_linux_text_provider();
+
   if (!resources.text) resources.text = &template_text;
+
   rmr_linux_layout* layout = nullptr;
   rmr_placed_scene* placed = nullptr;
   rmr_plan *text = nullptr, *highlights = nullptr, *ink = nullptr,
@@ -38,9 +40,12 @@ static rmr_status page_build(const rm_page* page, rmr_point canvas,
     if (!fonts)
       return rmr_linux_error(e, RMR_ERR_UNSUPPORTED,
                              "document font provider required");
+
     s = rmr_linux_layout_create(&page->text, canvas.x, fonts, &remaining,
                                 &layout, e);
+
     if (s != RMR_OK) goto done;
+
     remaining.maximum_plan_bytes -= rmr_linux_layout_bytes(layout);
 
     anchor_context =
@@ -57,7 +62,9 @@ static rmr_status page_build(const rm_page* page, rmr_point canvas,
   s = rmr_lines_place_scene(page->strokes, page->stroke_count, page->images,
                             page->image_count, layout ? &provider : nullptr,
                             &remaining, &placed, e);
+
   if (s != RMR_OK) goto done;
+
   remaining.maximum_plan_bytes -= rmr_placed_scene_bytes(placed);
 
   rm_page resolved = *page;
@@ -70,6 +77,7 @@ static rmr_status page_build(const rm_page* page, rmr_point canvas,
   s = rmr_lines_content_bounds_with_text(&resolved, canvas.x, canvas.y, edge,
                                          margin, has_extent ? &extent : nullptr,
                                          &remaining, &viewport, e);
+
   if (s != RMR_OK) goto done;
   if (measured) *measured = viewport;
   if (!out) goto done;
@@ -87,24 +95,31 @@ static rmr_status page_build(const rm_page* page, rmr_point canvas,
             ? rmr_linux_layout_outline_plan(layout, viewport, &remaining, &text,
                                             e)
             : rmr_linux_layout_plan(layout, viewport, &remaining, &text, e);
+
     if (s != RMR_OK) goto done;
+
     remaining.maximum_plan_bytes -= rmr_plan_bytes(text);
   }
 
   s = rmr_lines_highlight_plan(page->highlights, page->highlight_count,
                                viewport, &remaining, &highlights, e);
+
   if (s != RMR_OK) goto done;
+
   remaining.maximum_plan_bytes -= rmr_plan_bytes(highlights);
 
   s = rmr_lines_scene_plan(&resolved, viewport, resources.image,
                            resources.image_context, resources.raster,
                            &remaining, &ink, e);
+
   if (s != RMR_OK) goto done;
+
   remaining.maximum_plan_bytes -= rmr_plan_bytes(ink);
 
   const rmr_plan* parts[] = {text, highlights, ink};
   s = rmr_plan_concat(parts + (text ? 0 : 1), text ? 3 : 2, viewport,
                       &remaining, &foreground, e);
+
   if (s != RMR_OK) goto done;
 
   rmr_plan_free(text);
@@ -121,18 +136,22 @@ static rmr_status page_build(const rm_page* page, rmr_point canvas,
   remaining = limits;
   remaining.maximum_plan_bytes -= rmr_plan_bytes(foreground);
   const rmr_template* model = nullptr;
+
   if (page->background_visible && page->has_template_name &&
       page->template_name.length) {
     if (!page->template_name.bytes) {
       s = rmr_linux_error(e, RMR_ERR_INVALID_ARGUMENT, "missing template name");
       goto done;
     }
+
     if (!resources.template) {
       s = rmr_linux_error(e, RMR_ERR_UNSUPPORTED, "template resolver required");
       goto done;
     }
+
     s = resources.template(resources.template_context, page->template_name,
                            &model);
+
     if (s != RMR_OK) {
       rmr_linux_error(e, s, "template resolver failed");
       goto done;
@@ -142,7 +161,9 @@ static rmr_status page_build(const rm_page* page, rmr_point canvas,
   if (model) {
     rmr_point coverage;
     s = rmr_template_page_extent(canvas, viewport, &coverage, e);
+
     if (s != RMR_OK) goto done;
+
     s = rmr_template_background_plan_with_text(model, canvas, coverage,
                                                foreground, true, resources.text,
                                                &remaining, &result, e);
@@ -158,13 +179,16 @@ done:
   rmr_plan_free(highlights);
   rmr_plan_free(ink);
   rmr_plan_free(foreground);
+
   if (s == RMR_OK && out)
     *out = result;
   else
     rmr_plan_free(result);
+
   return s;
 }
 
+/* Builds the plan of a page with its text and strokes on the Linux backend. */
 rmr_status rmr_linux_page_plan(const rm_page* page, rmr_point canvas,
                                rmr_ink_edge edge, double margin,
                                const rmr_page_resources* resources,
@@ -175,6 +199,8 @@ rmr_status rmr_linux_page_plan(const rm_page* page, rmr_point canvas,
                     false, nullptr, out, error);
 }
 
+/* Builds the plan of a page's ink only, without its text, on the Linux backend.
+ */
 rmr_status rmr_linux_page_ink_plan(const rm_page* page, rmr_point canvas,
                                    rmr_ink_edge edge, double margin,
                                    const rmr_linux_fonts* fonts,
@@ -184,6 +210,7 @@ rmr_status rmr_linux_page_ink_plan(const rm_page* page, rmr_point canvas,
                     false, nullptr, out, error);
 }
 
+/* Measures the bounds of a page with its text on the Linux backend. */
 rmr_status rmr_linux_page_bounds(const rm_page* page, rmr_point canvas,
                                  rmr_ink_edge edge, double margin,
                                  const rmr_linux_fonts* fonts,
@@ -196,10 +223,13 @@ rmr_status rmr_linux_page_bounds(const rm_page* page, rmr_point canvas,
   rmr_rect result;
   rmr_status status = page_build(page, canvas, edge, margin, nullptr, fonts,
                                  limits, false, false, &result, nullptr, error);
+
   if (status == RMR_OK) *out = result;
+
   return status;
 }
 
+/* Builds the outline plan of a page with its text on the Linux backend. */
 rmr_status rmr_linux_page_outline_plan(const rm_page* page, rmr_point canvas,
                                        rmr_ink_edge edge, double margin,
                                        const rmr_page_resources* resources,
@@ -210,6 +240,7 @@ rmr_status rmr_linux_page_outline_plan(const rm_page* page, rmr_point canvas,
                     true, nullptr, out, error);
 }
 
+/* Renders a page with its text to SVG on the Linux backend. */
 rmr_status rmr_linux_page_svg(const rm_page* page, rmr_point canvas,
                               rmr_ink_edge edge, double margin,
                               const rmr_page_resources* resources,
@@ -224,6 +255,7 @@ rmr_status rmr_linux_page_svg(const rm_page* page, rmr_point canvas,
   rmr_plan* plan = nullptr;
   rmr_status s = page_build(page, canvas, edge, margin, resources, fonts,
                             limits, false, true, nullptr, &plan, error);
+
   if (s != RMR_OK) return s;
 
   rmr_sheet sheet;
@@ -232,10 +264,13 @@ rmr_status rmr_linux_page_svg(const rm_page* page, rmr_point canvas,
 
   rmr_svg_pages pages = {0};
   const rmr_plan* plans[] = {plan};
+
   if (s == RMR_OK)
     s = rmr_linux_svg(plans, &sheet, 1, raster_dpi, limits, cancel, context,
                       &pages, error);
+
   rmr_plan_free(plan);
+
   if (s != RMR_OK) return s;
 
   *out = pages.pages[0];

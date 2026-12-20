@@ -37,7 +37,9 @@ static bool svg_name_char(char c) {
 static bool svg_well_formed(const char* x, size_t n) {
   const char* end = x + n;
   const char* decl = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
+
   if (n < strlen(decl) || memcmp(x, decl, strlen(decl))) return false;
+
   const char* p = x + strlen(decl);
 
   const char* stack[256];
@@ -51,69 +53,93 @@ static bool svg_well_formed(const char* x, size_t n) {
       p++;
       continue;
     }
+
     if (*p != '<') return false;
+
     p++;
 
     if (*p == '/') {
       const char* name = ++p;
+
       while (p < end && svg_name_char(*p)) p++;
+
       size_t length = (size_t)(p - name);
+
       if (!depth || p >= end || *p != '>' || length != lengths[depth - 1] ||
           memcmp(name, stack[depth - 1], length))
         return false;
+
       depth--;
       p++;
       continue;
     }
 
     if (!depth && root) return false;
+
     const char* name = p;
+
     while (p < end && svg_name_char(*p)) p++;
+
     size_t length = (size_t)(p - name);
+
     if (!length) return false;
     if (!depth) root = length == 3 && !memcmp(name, "svg", 3);
     if (!root) return false;
 
     for (;;) {
       while (p < end && *p == ' ') p++;
+
       if (p >= end) return false;
       if (*p == '/' || *p == '>') break;
 
       const char* attribute = p;
+
       while (p < end && svg_name_char(*p)) p++;
+
       if (p == attribute || p + 1 >= end || p[0] != '=' || p[1] != '"')
         return false;
+
       bool is_id = p - attribute == 2 && !memcmp(attribute, "id", 2);
       p += 2;
 
       const char* value = p;
+
       while (p < end && *p != '"') {
         if (*p == '<') return false;
         if (*p == '&' && strncmp(p, "&amp;", 5) && strncmp(p, "&lt;", 4) &&
             strncmp(p, "&gt;", 4) && strncmp(p, "&quot;", 6))
           return false;
         if ((unsigned char)*p < 0x20) return false;
+
         p++;
       }
+
       if (p >= end) return false;
 
       if (is_id) {
         size_t size = (size_t)(p - value);
+
         if (size >= sizeof ids[0] || id_count == 512) return false;
+
         for (size_t i = 0; i < id_count; i++)
+
           if (strlen(ids[i]) == size && !memcmp(ids[i], value, size))
             return false;
+
         memcpy(ids[id_count], value, size);
         ids[id_count++][size] = 0;
       }
+
       p++;
     }
 
     if (*p == '/') {
       if (p + 1 >= end || p[1] != '>') return false;
+
       p += 2;
     } else {
       if (depth == 256) return false;
+
       stack[depth] = name;
       lengths[depth++] = length;
       p++;
@@ -124,15 +150,21 @@ static bool svg_well_formed(const char* x, size_t n) {
 
   for (const char* r = x; r + 5 <= end; r++) {
     if (memcmp(r, "url(#", 5)) continue;
+
     const char* id = r + 5;
     const char* close = memchr(id, ')', (size_t)(end - id));
+
     if (!close) return false;
+
     bool found = false;
+
     for (size_t i = 0; i < id_count && !found; i++)
       found = strlen(ids[i]) == (size_t)(close - id) &&
               !memcmp(ids[i], id, (size_t)(close - id));
+
     if (!found) return false;
   }
+
   return true;
 }
 
@@ -151,14 +183,20 @@ static bool svg_wide(const char* text, wchar_t* out, size_t capacity) {
  * replaced by its 8.3 alias. False when the volume has no ASCII alias. */
 static bool svg_tool_path(const char* path, char* out, size_t capacity) {
   wchar_t wide[MAX_PATH], alias[MAX_PATH];
+
   if (!svg_wide(path, wide, MAX_PATH)) return false;
+
   DWORD n = GetShortPathNameW(wide, alias, MAX_PATH);
+
   if (!n || n >= MAX_PATH || capacity > INT_MAX ||
       !WideCharToMultiByte(CP_UTF8, 0, alias, -1, out, (int)capacity, nullptr,
                            nullptr))
     return false;
+
   for (const char* c = out; *c; c++)
+
     if ((unsigned char)*c >= 0x80) return false;
+
   return true;
 }
 #endif
@@ -167,6 +205,7 @@ static bool svg_tool_path(const char* path, char* out, size_t capacity) {
 static void svg_remove(const char* path) {
 #ifdef _WIN32
   wchar_t wide[MAX_PATH];
+
   if (svg_wide(path, wide, MAX_PATH)) _wremove(wide);
 #else
   remove(path);
@@ -182,13 +221,17 @@ static bool svg_temporary(const uint8_t* bytes, size_t size, char* path,
   (void)suffix;
   wchar_t directory[MAX_PATH], temporary[MAX_PATH];
   DWORD n = GetTempPathW(MAX_PATH, directory);
+
   if (!n || n >= MAX_PATH || !GetTempFileNameW(directory, L"rmr", 0, temporary))
     return false;
+
   FILE* f = nullptr;
+
   if (capacity <= INT_MAX &&
       WideCharToMultiByte(CP_UTF8, 0, temporary, -1, path, (int)capacity,
                           nullptr, nullptr))
     f = _wfopen(temporary, L"wb");
+
   if (!f) {
     DeleteFileW(temporary);
     return false;
@@ -198,8 +241,11 @@ static bool svg_temporary(const uint8_t* bytes, size_t size, char* path,
   snprintf(path, capacity, "%s/rmr-svg-XXXXXX%s",
            directory && *directory ? directory : "/tmp", suffix);
   int fd = mkstemps(path, (int)strlen(suffix));
+
   if (fd < 0) return false;
+
   FILE* f = fdopen(fd, "wb");
+
   if (!f) {
     close(fd);
     return false;
@@ -216,11 +262,13 @@ static bool svg_temporary(const uint8_t* bytes, size_t size, char* path,
  * line, and skips the check with a note when there is none. */
 static bool svg_xmllint(const uint8_t* bytes, size_t size) {
   char path[512];
+
   if (!svg_temporary(bytes, size, path, sizeof path, ".svg")) return false;
 
 #ifdef _WIN32
   char tool[sizeof path], quoted[sizeof path + 2];
   bool ok = true, missing = false;
+
   if (!svg_tool_path(path, tool, sizeof tool)) {
     printf("note: xmllint skipped; %s has no ASCII path\n", path);
   } else {
@@ -237,17 +285,20 @@ static bool svg_xmllint(const uint8_t* bytes, size_t size) {
       posix_spawnp(&child, "xmllint", nullptr, nullptr, argv, environ);
   int status = 0;
   bool ok = true, missing = spawned != 0;
+
   if (spawned == 0)
     ok = waitpid(child, &status, 0) == child && WIFEXITED(status) &&
          WEXITSTATUS(status) == 0;
 #endif
   svg_remove(path);
+
   /* A build meant to have every tool (RMRENDER_REQUIRE_TOOL_TESTS) sets
    * RMR_TEST_REQUIRE_TOOLS, and the check may not pass unrun there. */
   if (missing && getenv("RMR_TEST_REQUIRE_TOOLS")) {
     fputs("xmllint not found; RMRENDER_REQUIRE_TOOL_TESTS needs it\n", stderr);
     return false;
   }
+
   return ok;
 }
 

@@ -42,6 +42,8 @@ static void highlight_colors(void) {
         fill.alpha == 1);
 }
 
+/* Runs the highlight color case, then pins rmr_lines_style, outlines and plans
+ * for strokes of each pen tool. */
 int main(void) {
   highlight_colors();
   rm_stroke_point points[] = {{.x = -10, .y = 10, .width = 40, .pressure = 128},
@@ -180,6 +182,7 @@ int main(void) {
     bool ink = false;
 
     for (size_t i = 0; i < bitmap.stride * bitmap.height; i += 4)
+
       if (bitmap.pixels[i] < 255) ink = true;
 
     CHECK(ink);

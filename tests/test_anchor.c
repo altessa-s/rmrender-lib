@@ -6,12 +6,17 @@
 
 #include "test.h"
 
+/* What the stub caret provider was asked (call count, paragraph, line, index)
+ * and what it answers (offsets and status). */
 typedef struct {
+  /* Number of calls and the last paragraph, line and index. */
   size_t calls, paragraph, line, index;
-  rmr_caret_offsets offsets;
-  rmr_status status;
+  rmr_caret_offsets offsets; /* The offsets the stub returns. */
+  rmr_status status;         /* The status the stub returns. */
 } state;
 
+/* Caret provider stub that records the paragraph, line and index it is asked
+ * for and answers with canned offsets. */
 static rmr_status measure(void* context, size_t paragraph, size_t line,
                           size_t index, rmr_caret_offsets* out) {
   state* s = context;
@@ -23,6 +28,9 @@ static rmr_status measure(void* context, size_t paragraph, size_t line,
   return s->status;
 }
 
+/* Pins that rmr_lines_anchor_pen turns an anchor in a two-paragraph layout with
+ * emoji and combining marks into a pen position, asking the caret provider for
+ * the right paragraph, line and UTF-16 index. */
 int main(void) {
   state s = {.offsets = {7, 20}};
   rmr_caret_provider caret = {RMR_CARET_PROVIDER_ABI, sizeof caret, &s,
@@ -134,6 +142,7 @@ int main(void) {
   lines[1].length = 2;
   const char* bad[] = {"\xc0\xaf", "\xed\xa0\x80", "\xf4\x90\x80\x80",
                        "\xf0\x9f", "\xff"};
+
   for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
     paragraphs[0].text = (rm_str){bad[i], strlen(bad[i])};
     CHECK(rmr_lines_anchor_pen(&layout, &anchor, nullptr, &out, nullptr) ==

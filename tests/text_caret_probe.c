@@ -32,6 +32,8 @@
 #include <CoreFoundation/CoreFoundation.h>
 #endif
 
+/* Text samples in Latin ligatures, accents, Arabic, Devanagari and other
+ * scripts whose caret offsets are recorded. */
 static const char* samples[] = {"office ffi affine",
                                 "é ä ô é ä",
                                 "مرحبا بالعالم مرحبا بالعالم",
@@ -44,10 +46,15 @@ static const char* samples[] = {"office ffi affine",
                                 "abc العربية xyz",
                                 "123 שלום abc",
                                 "one   two\nthree"};
+/* Column widths in which each sample is laid out. */
 static const double columns[] = {40, 100, 200, 500};
 
+/* One recorded caret: the sample and line, the text index and the offsets at
+ * the index and at the line start. */
 typedef struct {
+  /* The sample, the line and the text index of the caret. */
   size_t case_id, line, index;
+  /* Caret x at the index and at the start of the line. */
   double at_index, at_start;
 } caret_reference;
 
@@ -55,6 +62,8 @@ typedef struct {
 #include "text_caret_reference.h"
 #endif
 
+/* Lays out every sample in every column and compares each caret with the Apple
+ * reference, or prints the table with --dump. */
 int main(int argc, char** argv) {
   CHECK(argc == 2 || (argc == 3 && strcmp(argv[2], "--dump") == 0));
   bool dump = argc == 3;
@@ -69,13 +78,17 @@ int main(int argc, char** argv) {
   OK(create(argv[1], nullptr, &fonts, nullptr));
 
   for (size_t sample = 0; sample < sizeof samples / sizeof *samples; sample++)
+
     for (size_t column = 0; column < 4; column++)
+
       for (size_t style = 0; style < 2; style++) {
         size_t case_id = (sample * 4 + column) * 2 + style;
         size_t scalars = 0;
+
         for (const unsigned char* c = (const unsigned char*)samples[sample]; *c;
              c++)
           scalars += (*c & 0xc0) != 0x80;
+
         CHECK(scalars <= INT32_MAX);
 
         rm_face_run face = {.start = 0,
@@ -99,32 +112,39 @@ int main(int argc, char** argv) {
         CFStringRef text = CFStringCreateWithCString(nullptr, samples[sample],
                                                      kCFStringEncodingUTF8);
         CHECK(text);
+
         for (size_t line = 0; line < a->paragraphs[0].line_count; line++) {
           rmr_text_line visual;
           OK(line_get(layout, 0, line, &visual, nullptr));
+
           for (size_t index = visual.from; index <= visual.to; index++) {
             if (index != visual.from && index != visual.to &&
                 CFStringGetRangeOfComposedCharactersAtIndex(text,
                                                             (CFIndex)index)
                         .location != (CFIndex)index)
               continue;
+
             rmr_caret_offsets c;
             OK(a->caret->measure(a->caret->context, 0, line, index, &c));
+
             if (dump)
               printf("{%zu, %zu, %zu, %.9f, %.9f},\n", case_id, line, index,
                      c.at_index, c.at_start);
           }
         }
+
         CFRelease(text);
 #else
         CHECK(at < sizeof apple_carets / sizeof *apple_carets &&
               apple_carets[at].case_id == case_id);
+
         while (at < sizeof apple_carets / sizeof *apple_carets &&
                apple_carets[at].case_id == case_id) {
           caret_reference expected = apple_carets[at++];
           rmr_caret_offsets c = {0};
           rmr_status status = a->caret->measure(
               a->caret->context, 0, expected.line, expected.index, &c);
+
           if (status != RMR_OK || fabs(c.at_index - expected.at_index) >= .02 ||
               fabs(c.at_start - expected.at_start) >= .02) {
             if (mismatches < 12)
@@ -134,8 +154,10 @@ int main(int argc, char** argv) {
                       "status %d\n",
                       case_id, expected.line, expected.index, expected.at_index,
                       expected.at_start, c.at_index, c.at_start, status);
+
             mismatches++;
           }
+
           if (dump)
             printf("{%zu, %zu, %zu, %.9f, %.9f},\n", case_id, expected.line,
                    expected.index, c.at_index, c.at_start);
@@ -153,5 +175,6 @@ int main(int argc, char** argv) {
 #endif
 
   if (mismatches) fprintf(stderr, "%zu caret mismatches\n", mismatches);
+
   return mismatches ? 1 : 0;
 }
