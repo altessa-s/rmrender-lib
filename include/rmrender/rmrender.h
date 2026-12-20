@@ -171,7 +171,9 @@ typedef struct {
   rmr_color stroke_color;
   rmr_text_view text;
   /* RMR_PDF: image.bytes contains an entire PDF, image.transform maps a
-   * normalized top-down media box to page space. pdf_page is zero-based.
+   * normalized top-down visible box to page space. Use CropBox intersected
+   * with MediaBox, falling back to MediaBox for a missing or empty crop.
+   * pdf_page is zero-based.
    * Path clips the source; no masks/erasers/groups. Source rotation is
    * honored. PDF input is copied, native decoding is backend-owned. */
   size_t pdf_page;

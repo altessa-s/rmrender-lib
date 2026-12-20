@@ -102,10 +102,53 @@ rmr_status rmr_pdfium_save(FPDF_DOCUMENT doc, const rmr_limits* limits,
   return RMR_OK;
 }
 
+rmr_transform rmr_pdfium_normalize(rmr_rect m, int rotation) {
+  rmr_transform t;
+
+  switch (rotation) {
+    case 90:
+      t = (rmr_transform){0, 1 / m.width,     1 / m.height,
+                          0, -m.y / m.height, -m.x / m.width};
+      break;
+    case 180:
+      t = (rmr_transform){-1 / m.width,   0, 0, 1 / m.height, 1 + m.x / m.width,
+                          -m.y / m.height};
+      break;
+    case 270:
+      t = (rmr_transform){0, -1 / m.width,       -1 / m.height,
+                          0, 1 + m.y / m.height, 1 + m.x / m.width};
+      break;
+    default:
+      t = (rmr_transform){
+          1 / m.width, 0, 0, -1 / m.height, -m.x / m.width, 1 + m.y / m.height};
+      break;
+  }
+
+  return t;
+}
+
+bool rmr_pdfium_visible_box(FPDF_PAGE page, rmr_rect media, FS_RECTF* box) {
+  if (!FPDF_GetPageBoundingBox(page, box)) return false;
+  if (box->right > box->left && box->top > box->bottom) return true;
+  FPDFPage_SetCropBox(page, (float)media.x, (float)media.y,
+                      (float)(media.x + media.width),
+                      (float)(media.y + media.height));
+  return FPDF_GetPageBoundingBox(page, box) && box->right > box->left &&
+         box->top > box->bottom;
+}
+
 rmr_status rmr_pdfium_form(FPDF_DOCUMENT dest, FPDF_PAGE page,
-                           FPDF_DOCUMENT source, size_t index,
+                           FPDF_DOCUMENT source, size_t index, rmr_rect media,
                            rmr_transform t) {
   if (index > INT_MAX) return RMR_ERR_LIMIT;
+
+  FPDF_PAGE original = FPDF_LoadPage(source, (int)index);
+  if (!original) return RMR_ERR_BACKEND;
+  FS_RECTF bounds;
+  bool valid = rmr_pdfium_visible_box(original, media, &bounds);
+  if (valid) t = rmr_pdfium_raw_transform(original, t);
+  FPDF_ClosePage(original);
+  if (!valid) return RMR_ERR_BACKEND;
 
   FPDF_XOBJECT x = FPDF_NewXObjectFromPage(dest, source, (int)index);
   if (!x) return RMR_ERR_BACKEND;
@@ -114,22 +157,6 @@ rmr_status rmr_pdfium_form(FPDF_DOCUMENT dest, FPDF_PAGE page,
   FPDF_CloseXObject(x);
   if (!object) return RMR_ERR_BACKEND;
 
-  FPDF_PAGE original = FPDF_LoadPage(source, (int)index);
-  if (!original) {
-    FPDFPageObj_Destroy(object);
-    return RMR_ERR_BACKEND;
-  }
-
-  FS_RECTF bounds;
-  if (!FPDF_GetPageBoundingBox(original, &bounds) ||
-      bounds.right <= bounds.left || bounds.top <= bounds.bottom) {
-    FPDF_ClosePage(original);
-    FPDFPageObj_Destroy(object);
-    return RMR_ERR_BACKEND;
-  }
-
-  t = rmr_pdfium_raw_transform(original, t);
-  FPDF_ClosePage(original);
   FPDFPageObj_Transform(object, t.a, t.b, t.c, t.d, t.tx, t.ty);
   FPDFPage_InsertObject(page, object);
   return RMR_OK;

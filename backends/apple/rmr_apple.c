@@ -222,7 +222,7 @@ static rmr_status draw_pdf(apple_context* a, const rmr_draw* d) {
     return RMR_ERR_INVALID_ARGUMENT;
   }
 
-  CGRect box = CGPDFPageGetBoxRect(page, kCGPDFMediaBox);
+  CGRect box = CGPDFPageGetBoxRect(page, rmr_visible_box_type(page));
   if (!isfinite(box.origin.x) || !isfinite(box.origin.y) ||
       !isfinite(box.size.width) || !isfinite(box.size.height) ||
       box.size.width <= 0 || box.size.height <= 0) {
@@ -249,7 +249,7 @@ static rmr_status draw_pdf(apple_context* a, const rmr_draw* d) {
   CGContextTranslateCTM(a->cg, 0, 1);
   CGContextScaleCTM(a->cg, 1, -1);
   CGContextConcatCTM(
-      a->cg, CGPDFPageGetDrawingTransform(page, kCGPDFMediaBox,
+      a->cg, CGPDFPageGetDrawingTransform(page, rmr_visible_box_type(page),
                                           CGRectMake(0, 0, 1, 1), 0, false));
   CGContextDrawPDFPage(a->cg, page);
 

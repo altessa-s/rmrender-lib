@@ -103,7 +103,8 @@ typedef struct {
 typedef struct {
   const rmr_plan* marks;
   rmr_sheet sheet;
-  rmr_rect source_rect; /* Original displayed page in .rm coordinates. */
+  rmr_rect source_rect; /* Rotated CropBox clipped to MediaBox, in .rm
+                           coordinates. */
   size_t source_page;
   bool has_source, source_visible;
 } rmr_pdf_page;

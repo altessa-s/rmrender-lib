@@ -426,18 +426,14 @@ static rmr_status paint_pdf_locked(drawing* c, const rmr_draw* d) {
 
   FPDF_PAGE page = FPDF_LoadPage(doc, (int)d->pdf_page);
   FS_RECTF page_box;
-  rmr_status s = page && FPDF_GetPageBoundingBox(page, &page_box) &&
-                         page_box.right > page_box.left &&
-                         page_box.top > page_box.bottom
-                     ? RMR_OK
-                     : RMR_ERR_BACKEND;
-
-  if (s == RMR_OK && c->parts) {
+  rmr_status s = page ? RMR_OK : RMR_ERR_BACKEND;
+  rmr_rect media = {0};
+  rmr_transform n = {0};
+  rmr_pdf_page_geometry* geometry = nullptr;
+  if (s == RMR_OK) {
     size_t count = 0;
-    rmr_pdf_page_geometry* geometry = nullptr;
-    if (s == RMR_OK)
-      s = rmr_pdf_pages(d->image.bytes, d->image.size, &c->limits, nullptr, 0,
-                        &count, nullptr);
+    s = rmr_pdf_pages(d->image.bytes, d->image.size, &c->limits, nullptr, 0,
+                      &count, nullptr);
     if (s == RMR_OK &&
         (d->pdf_page >= count ||
          count > c->limits.maximum_plan_bytes / sizeof *geometry))
@@ -451,33 +447,24 @@ static rmr_status paint_pdf_locked(drawing* c, const rmr_draw* d) {
                         count, &count, nullptr);
     if (s == RMR_OK && !geometry[d->pdf_page].has_media)
       s = RMR_ERR_UNSUPPORTED;
-    if (s == RMR_OK) s = segment_end(c);
 
     if (s == RMR_OK) {
+      media = geometry[d->pdf_page].media;
+      if (!rmr_pdfium_visible_box(page, media, &page_box)) s = RMR_ERR_BACKEND;
+    }
+    if (s == RMR_OK) {
       rmr_pdf_page_geometry g = geometry[d->pdf_page];
-      rmr_rect m = g.media;
-      rmr_transform n;
-      switch (g.rotate) {
-        case 90:
-          n = (rmr_transform){0, 1 / m.width,     1 / m.height,
-                              0, -m.y / m.height, -m.x / m.width};
-          break;
-        case 180:
-          n = (rmr_transform){
-              -1 / m.width,   0, 0, 1 / m.height, 1 + m.x / m.width,
-              -m.y / m.height};
-          break;
-        case 270:
-          n = (rmr_transform){0, -1 / m.width,       -1 / m.height,
-                              0, 1 + m.y / m.height, 1 + m.x / m.width};
-          break;
-        default:
-          n = (rmr_transform){
-              1 / m.width,       0, 0, -1 / m.height, -m.x / m.width,
-              1 + m.y / m.height};
-          break;
-      }
+      rmr_rect m = {page_box.left, page_box.bottom,
+                    page_box.right - page_box.left,
+                    page_box.top - page_box.bottom};
 
+      n = rmr_pdfium_normalize(m, g.rotate);
+    }
+    free(geometry);
+  }
+  if (s == RMR_OK && c->parts) {
+    s = segment_end(c);
+    if (s == RMR_OK) {
       rmr_transform t = d->image.transform, q = c->sheet.transform;
       rmr_transform a = {
           t.a * n.a + t.c * n.b,          t.b * n.a + t.d * n.b,
@@ -495,7 +482,7 @@ static rmr_status paint_pdf_locked(drawing* c, const rmr_draw* d) {
       if (!wrap)
         s = RMR_ERR_OUT_OF_MEMORY;
       else {
-        s = rmr_pdfium_form(wrapper, wrap, doc, d->pdf_page, final);
+        s = rmr_pdfium_form(wrapper, wrap, doc, d->pdf_page, media, final);
         if (s == RMR_OK) {
           FPDF_PAGEOBJECT object = FPDFPage_GetObject(wrap, 0);
           FPDFPageObj_SetBlendMode(object,
@@ -532,7 +519,6 @@ static rmr_status paint_pdf_locked(drawing* c, const rmr_draw* d) {
       segment_start(c);
     }
 
-    free(geometry);
   } else if (s == RMR_OK) {
     rmr_transform t = d->image.transform;
     cairo_matrix_t cm;
@@ -557,57 +543,7 @@ static rmr_status paint_pdf_locked(drawing* c, const rmr_draw* d) {
         else {
           FPDFBitmap_FillRect(bm, 0, 0, (int)iw, (int)ih, 0);
 
-          size_t count = 0;
-          rmr_pdf_page_geometry* geometry = nullptr;
-          s = rmr_pdf_pages(d->image.bytes, d->image.size, &c->limits, nullptr,
-                            0, &count, nullptr);
-          if (s == RMR_OK &&
-              (d->pdf_page >= count ||
-               count > c->limits.maximum_plan_bytes / sizeof *geometry))
-            s = RMR_ERR_LIMIT;
           if (s == RMR_OK) {
-            geometry = calloc(count, sizeof *geometry);
-            if (!geometry) s = RMR_ERR_OUT_OF_MEMORY;
-          }
-          if (s == RMR_OK)
-            s = rmr_pdf_pages(d->image.bytes, d->image.size, &c->limits,
-                              geometry, count, &count, nullptr);
-          if (s == RMR_OK && !geometry[d->pdf_page].has_media)
-            s = RMR_ERR_UNSUPPORTED;
-
-          if (s == RMR_OK) {
-            rmr_pdf_page_geometry g = geometry[d->pdf_page];
-            rmr_rect media = g.media;
-            rmr_transform n;
-            switch (g.rotate) {
-              case 90:
-                n = (rmr_transform){
-                    0, 1 / media.width,         1 / media.height,
-                    0, -media.y / media.height, -media.x / media.width};
-                break;
-              case 180:
-                n = (rmr_transform){-1 / media.width,
-                                    0,
-                                    0,
-                                    1 / media.height,
-                                    1 + media.x / media.width,
-                                    -media.y / media.height};
-                break;
-              case 270:
-                n = (rmr_transform){
-                    0, -1 / media.width,           -1 / media.height,
-                    0, 1 + media.y / media.height, 1 + media.x / media.width};
-                break;
-              default:
-                n = (rmr_transform){1 / media.width,
-                                    0,
-                                    0,
-                                    -1 / media.height,
-                                    -media.x / media.width,
-                                    1 + media.y / media.height};
-                break;
-            }
-
             n = rmr_pdfium_raw_transform(page, n);
             double pw = FPDF_GetPageWidthF(page),
                    ph = FPDF_GetPageHeightF(page);
@@ -638,7 +574,6 @@ static rmr_status paint_pdf_locked(drawing* c, const rmr_draw* d) {
                                             FPDF_NO_NATIVETEXT);
           }
 
-          free(geometry);
           FPDFBitmap_Destroy(bm);
 
           /* PDFium BGRA is straight alpha; Cairo ARGB32 is premultiplied. */

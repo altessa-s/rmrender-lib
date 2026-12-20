@@ -98,16 +98,22 @@ size_t rmr_apple_pdf_source_count(const rmr_apple_pdf_source* s) {
   return s ? CGPDFDocumentGetNumberOfPages(s->document) : 0;
 }
 
+static CGRect visible_box(CGPDFPageRef page) {
+  return CGRectIntersection(
+      CGPDFPageGetBoxRect(page, kCGPDFMediaBox),
+      CGPDFPageGetBoxRect(page, rmr_visible_box_type(page)));
+}
+
 rmr_status rmr_apple_pdf_source_size(const rmr_apple_pdf_source* s, size_t page,
                                      rmr_point* out, rmr_error* e) {
   if (!s || !out || page >= rmr_apple_pdf_source_count(s))
     return fail(e, RMR_ERR_INVALID_ARGUMENT, "source page out of range");
 
   CGPDFPageRef p = CGPDFDocumentGetPage(s->document, page + 1);
-  CGRect r = CGPDFPageGetBoxRect(p, kCGPDFMediaBox);
+  CGRect r = visible_box(p);
   if (!isfinite(r.size.width) || !isfinite(r.size.height) ||
       r.size.width <= 0 || r.size.height <= 0)
-    return fail(e, RMR_ERR_BACKEND, "invalid source media box");
+    return fail(e, RMR_ERR_BACKEND, "invalid source visible box");
 
   int rotation = CGPDFPageGetRotationAngle(p) % 180;
   *out = rotation ? (rmr_point){r.size.height, r.size.width}
@@ -158,7 +164,7 @@ static CGAffineTransform transform(const rmr_apple_pdf_source* s,
                                    const rmr_pdf_page* p) {
   CGPDFPageRef page = CGPDFDocumentGetPage(s->document, p->source_page + 1);
   CGAffineTransform native = CGPDFPageGetDrawingTransform(
-      page, kCGPDFMediaBox, CGRectMake(0, 0, 1, 1), 0, false);
+      page, rmr_visible_box_type(page), CGRectMake(0, 0, 1, 1), 0, false);
   rmr_rect r = p->source_rect;
   CGAffineTransform rm =
       CGAffineTransformMake(r.width, 0, 0, -r.height, r.x, r.y + r.height);
@@ -335,11 +341,10 @@ static size_t explicit_destination(const rmr_apple_pdf_source* s,
     if (pages[i].has_source &&
         CGPDFPageGetDictionary(CGPDFDocumentGetPage(
             s->document, pages[i].source_page + 1)) == target) {
-      CGRect media = CGPDFPageGetBoxRect(
-          CGPDFDocumentGetPage(s->document, pages[i].source_page + 1),
-          kCGPDFMediaBox);
+      CGRect visible = visible_box(
+          CGPDFDocumentGetPage(s->document, pages[i].source_page + 1));
       CGPoint position =
-          CGPointMake(CGRectGetMinX(media), CGRectGetMaxY(media));
+          CGPointMake(CGRectGetMinX(visible), CGRectGetMaxY(visible));
       const char* mode = nullptr;
       CGPDFReal value;
 
@@ -813,7 +818,7 @@ rmr_status rmr_apple_pdf_overlay_marks(
     if (source && p->has_source && p->source_visible) {
       CGPDFPageRef original =
           CGPDFDocumentGetPage(source->document, p->source_page + 1);
-      CGRect original_crop = CGPDFPageGetBoxRect(original, kCGPDFCropBox);
+      CGRect original_crop = visible_box(original);
       if (!CGRectEqualToRect(original_crop,
                              CGPDFPageGetBoxRect(original, kCGPDFMediaBox)))
         crop = CGRectApplyAffineTransform(original_crop, transform(source, p));

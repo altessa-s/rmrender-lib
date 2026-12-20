@@ -17,6 +17,7 @@ struct rmr_linux_pdf_source {
   rmr_buffer data;
   size_t count;
   rmr_pdf_page_geometry* geometry;
+  rmr_rect* visible;
 };
 
 /* Frees a parsed PDF source and its page geometry table; accepts null. */
@@ -24,6 +25,7 @@ void rmr_linux_pdf_source_free(rmr_linux_pdf_source* s) {
   if (s) {
     rmr_buffer_free(&s->data);
     free(s->geometry);
+    free(s->visible);
     free(s);
   }
 }
@@ -45,14 +47,16 @@ rmr_status rmr_linux_pdf_source_create(const uint8_t* bytes, size_t size,
   rmr_status status = rmr_pdf_pages(bytes, size, &l, nullptr, 0, &count, e);
   if (status != RMR_OK) return status;
   if (!count || count > INT_MAX ||
-      count > l.maximum_plan_bytes / sizeof(rmr_pdf_page_geometry))
+      count > l.maximum_plan_bytes /
+                  (sizeof(rmr_pdf_page_geometry) + sizeof(rmr_rect)))
     return rmr_linux_error(e, RMR_ERR_LIMIT, "PDF page limit");
 
   rmr_linux_pdf_source* s = calloc(1, sizeof *s);
   if (!s) return rmr_linux_error(e, RMR_ERR_OUT_OF_MEMORY, "allocation failed");
   s->geometry = calloc(count, sizeof *s->geometry);
+  s->visible = calloc(count, sizeof *s->visible);
   s->data.bytes = malloc(size);
-  if (!s->geometry || !s->data.bytes) {
+  if (!s->geometry || !s->visible || !s->data.bytes) {
     rmr_linux_pdf_source_free(s);
     return rmr_linux_error(e, RMR_ERR_OUT_OF_MEMORY, "allocation failed");
   }
@@ -74,12 +78,22 @@ rmr_status rmr_linux_pdf_source_create(const uint8_t* bytes, size_t size,
       status = RMR_ERR_UNSUPPORTED;
     else {
       rmr_rect r = s->geometry[i].media;
-      if ((FPDFPage_GetMediaBox(page, &a, &b, &c, &d) &&
+      // PDFium resolves inherited boxes, defaulting CropBox to MediaBox
+      // and intersecting the two in unrotated PDF coordinates.
+      FS_RECTF bounds;
+      if (!FPDF_GetPageBoundingBox(page, &bounds) ||
+          (FPDFPage_GetMediaBox(page, &a, &b, &c, &d) &&
            (fabs(r.x - a) > 1e-3 || fabs(r.y - b) > 1e-3 ||
             fabs(r.width - (c - a)) > 1e-3 ||
             fabs(r.height - (d - b)) > 1e-3)) ||
           FPDFPage_GetRotation(page) * 90 != s->geometry[i].rotate)
         status = RMR_ERR_UNSUPPORTED;
+      else
+        s->visible[i] = bounds.right > bounds.left && bounds.top > bounds.bottom
+                            ? (rmr_rect){bounds.left, bounds.bottom,
+                                         bounds.right - bounds.left,
+                                         bounds.top - bounds.bottom}
+                            : r;
     }
     if (page) FPDF_ClosePage(page);
   }
@@ -102,9 +116,10 @@ rmr_status rmr_linux_pdf_source_size(const rmr_linux_pdf_source* s, size_t page,
     return rmr_linux_error(e, RMR_ERR_INVALID_ARGUMENT,
                            "source page out of range");
 
-  rmr_pdf_page_geometry g = s->geometry[page];
-  *out = g.rotate % 180 ? (rmr_point){g.media.height, g.media.width}
-                        : (rmr_point){g.media.width, g.media.height};
+  rmr_rect visible = s->visible[page];
+  *out = s->geometry[page].rotate % 180
+             ? (rmr_point){visible.height, visible.width}
+             : (rmr_point){visible.width, visible.height};
   return RMR_OK;
 }
 
@@ -116,31 +131,13 @@ static rmr_transform concat(rmr_transform a, rmr_transform b) {
       b.a * a.tx + b.c * a.ty + b.tx, b.b * a.tx + b.d * a.ty + b.ty};
 }
 
-/* Maps a source page's media box, through its rotation, into page p's
+/* Maps a source page's visible box, through its rotation, into page p's
  * placement rectangle and sheet transform. */
-static rmr_transform placement(rmr_pdf_page_geometry g, const rmr_pdf_page* p) {
-  rmr_rect m = g.media, r = p->source_rect;
-  rmr_transform t;
-
-  switch (g.rotate) {
-    case 90:
-      t = (rmr_transform){0, 1 / m.width,     1 / m.height,
-                          0, -m.y / m.height, -m.x / m.width};
-      break;
-    case 180:
-      t = (rmr_transform){-1 / m.width,   0, 0, 1 / m.height, 1 + m.x / m.width,
-                          -m.y / m.height};
-      break;
-    case 270:
-      t = (rmr_transform){0, -1 / m.width,       -1 / m.height,
-                          0, 1 + m.y / m.height, 1 + m.x / m.width};
-      break;
-    default:
-      t = (rmr_transform){
-          1 / m.width, 0, 0, -1 / m.height, -m.x / m.width, 1 + m.y / m.height};
-      break;
-  }
-
+static rmr_transform placement(const rmr_linux_pdf_source* source,
+                               const rmr_pdf_page* p) {
+  rmr_rect m = source->visible[p->source_page], r = p->source_rect;
+  rmr_transform t =
+      rmr_pdfium_normalize(m, source->geometry[p->source_page].rotate);
   return concat(concat(t, (rmr_transform){r.width, 0, 0, r.height, r.x, r.y}),
                 p->sheet.transform);
 }
@@ -229,7 +226,7 @@ rmr_status rmr_linux_pdf_update_marks(
       rmr_progress_advance_to(progress, i + 1);
       continue;
     }
-    rmr_transform t = inverse(placement(source->geometry[i], p));
+    rmr_transform t = inverse(placement(source, p));
     rmr_buffer pdf = {0};
     s = rmr_linux_pdf_sheets_with_options(&plan, &p->sheet, 1, &l, &options,
                                           cancel, ctx, &pdf, e);
@@ -351,14 +348,14 @@ static bool local_destination(FPDF_DOCUMENT src, FPDF_DEST dest,
     target = page_map[index];
   if (target == SIZE_MAX) return false;
 
-  rmr_rect m = source->geometry[index].media;
+  rmr_rect m = source->visible[index];
   FPDF_BOOL has_x = 0, has_y = 0, has_zoom = 0;
   float x = 0, y = 0, zoom = 0;
   FPDFDest_GetLocationInPage(dest, &has_x, &has_y, &has_zoom, &x, &y, &zoom);
   double px = has_x ? x : m.x, py = has_y ? y : m.y + m.height;
   if (!isfinite(px) || !isfinite(py)) return false;
 
-  rmr_transform t = placement(source->geometry[index], &pages[target]);
+  rmr_transform t = placement(source, &pages[target]);
   *out = (rmr_pdf_destination){
       target, {t.a * px + t.c * py + t.tx, t.b * px + t.d * py + t.ty}};
   return true;
@@ -437,8 +434,7 @@ static rmr_status navigation_collect(navigation* n, FPDF_DOCUMENT src,
         stats->links_dropped++;
         continue;
       }
-      rmr_transform t =
-          placement(source->geometry[pages[i].source_page], &pages[i]);
+      rmr_transform t = placement(source, &pages[i]);
       t.tx += t.a * rect.left + t.c * rect.bottom;
       t.ty += t.b * rect.left + t.d * rect.bottom;
       entry.rect = box(t, rect.right - rect.left, rect.top - rect.bottom);
@@ -696,8 +692,9 @@ rmr_status rmr_linux_pdf_overlay_marks(
           !isfinite(r.y) || r.width <= 0 || r.height <= 0)
         s = RMR_ERR_INVALID_ARGUMENT;
       else {
-        rmr_transform t = placement(source->geometry[p->source_page], p);
-        s = rmr_pdfium_form(single, page, src, p->source_page, t);
+        rmr_transform t = placement(source, p);
+        s = rmr_pdfium_form(single, page, src, p->source_page,
+                            source->geometry[p->source_page].media, t);
         FPDF_PAGE original = FPDF_LoadPage(src, (int)p->source_page);
         if (!original)
           s = RMR_ERR_BACKEND;

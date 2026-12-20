@@ -62,6 +62,13 @@ rmr_status rmr_linux_builder_error(rmr_error* e, rmr_status s,
 RMR_API cairo_status_t rmr_linux_write(void* ctx, const unsigned char* data,
                                        unsigned int size);
 
+/* Map the rotated visible box to the top-down unit square. */
+rmr_transform rmr_pdfium_normalize(rmr_rect box, int rotation);
+
+/* Repair an empty crop on a private PDFium document before rendering or
+ * importing a form. */
+bool rmr_pdfium_visible_box(FPDF_PAGE page, rmr_rect media, FS_RECTF* box);
+
 /* Composes t with the inverse of page's raw, pre-rotation coordinate
  * mapping. */
 rmr_transform rmr_pdfium_raw_transform(FPDF_PAGE page, rmr_transform t);
@@ -81,7 +88,7 @@ rmr_status rmr_pdfium_save(FPDF_DOCUMENT doc, const rmr_limits* limits,
 /* Copies page index of source into dest as a transformed form XObject
  * placed on page. */
 rmr_status rmr_pdfium_form(FPDF_DOCUMENT dest, FPDF_PAGE page,
-                           FPDF_DOCUMENT source, size_t index,
+                           FPDF_DOCUMENT source, size_t index, rmr_rect media,
                            rmr_transform transform);
 
 /* Renders count plans/sheets into a new multi-page PDF after validating
