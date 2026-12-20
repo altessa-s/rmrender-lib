@@ -28,18 +28,18 @@ jobs:
       # so no third-party package source is needed. git first, as in ci.yml.
       - run: apt-get update
       - run: apt-get install -y git clang libclang-rt-19-dev cmake ninja-build pkg-config python3 ca-certificates libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev libfontconfig1-dev zlib1g-dev
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: altessa-s/rmlines-lib
           ref: ${{ env.RMLINES_REF }}
           path: .deps/rmlines
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: altessa-s/rmdoc-lib
           ref: ${{ env.RMDOC_REF }}
           path: .deps/rmdoc
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: altessa-s/rmmarks-lib
           ref: ${{ env.RMMARKS_REF }}
@@ -68,7 +68,7 @@ jobs:
       # Fontconfig's font data looks lost to the check between inputs; see
       # tests/fuzz_lsan.supp.
       - run: LSAN_OPTIONS=suppressions="$GITHUB_WORKSPACE/tests/fuzz_lsan.supp" LD_LIBRARY_PATH="$GITHUB_WORKSPACE/.deps/pdfium/lib" build/fuzz/fuzz_render build/corpus build/fuzz/fuzz-seeds/pdf build/fuzz/fuzz-seeds/page build/fuzz/fuzz-seeds/archive -max_total_time=1800 -max_len=65536 -timeout=10 -print_final_stats=1 -artifact_prefix=build/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: fuzz-failures

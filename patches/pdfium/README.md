@@ -1,17 +1,17 @@
-# PDFium chromium/8125: supplementary ActualText
+# PDFium chromium/8206: supplementary ActualText
 
-`8125-actualtext-non-bmp.patch` removes two BMP-only filters in
+`8206-actualtext-non-bmp.patch` removes two BMP-only filters in
 `CPDF_TextPage::PreMarkedContent` and `ProcessMarkedContent`. It retains the
 existing treatment of BMP controls and U+FFFD/U+FFFE/U+FFFF, and accepts
 supplementary Unicode scalars through U+10FFFF. This targets Linux/macOS
 with 32-bit wchar_t. Windows remains outside this port.
 
-Source: https://pdfium.googlesource.com/pdfium/+/refs/heads/chromium/8125/core/fpdftext/cpdf_textpage.cpp
+Source: https://pdfium.googlesource.com/pdfium/+/refs/heads/chromium/8206/core/fpdftext/cpdf_textpage.cpp
 
 Original file SHA-256:
-`c4dc07072e6bb2d2223b58ce94db3d5e5d01514f8c609896dc53c1d0cc1a1c23`.
-Apply with `git apply --check /path/to/8125-actualtext-non-bmp.patch`, then
-`git apply /path/to/8125-actualtext-non-bmp.patch` in that PDFium checkout.
+`67c1d91fb1583376d5707144208558b622d3c2df2b02f06885d6857b692d482e`.
+Apply with `git apply --check /path/to/8206-actualtext-non-bmp.patch`, then
+`git apply /path/to/8206-actualtext-non-bmp.patch` in that PDFium checkout.
 Build PDFium using its own build instructions and provide the resulting SDK
 via `PDFium_ROOT`. RMRender does not modify an installed binary.
 

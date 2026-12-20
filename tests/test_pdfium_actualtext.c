@@ -105,7 +105,7 @@ int main(void) {
   if (missing) {
     fputs(
         "PDFium drops non-BMP ActualText; rebuild with "
-        "patches/pdfium/8125-actualtext-non-bmp.patch\n",
+        "patches/pdfium/8206-actualtext-non-bmp.patch\n",
         stderr);
     return 77;
   }

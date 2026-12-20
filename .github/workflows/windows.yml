@@ -34,8 +34,8 @@ jobs:
       run:
         shell: msys2 {0}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2.33.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
         with:
           msystem: ${{ matrix.msystem }}
           update: false
@@ -55,17 +55,17 @@ jobs:
             ${{ matrix.pkg }}-libxml2
             ${{ matrix.pkg }}-librsvg
             ${{ matrix.pkg }}-ntldd
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: altessa-s/rmlines-lib
           ref: ${{ env.RMLINES_REF }}
           path: .deps/rmlines
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: altessa-s/rmdoc-lib
           ref: ${{ env.RMDOC_REF }}
           path: .deps/rmdoc
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: altessa-s/rmmarks-lib
           ref: ${{ env.RMMARKS_REF }}
@@ -153,7 +153,7 @@ jobs:
           pacman -Q > artifacts/packages.txt
           clang --version > artifacts/compiler.txt
           build/test_linux_emoji.exe resources/fonts artifacts/windows-${{ matrix.arch }}.png
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: windows-cairo-${{ matrix.arch }}-${{ matrix.shared }}

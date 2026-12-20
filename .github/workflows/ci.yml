@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-24.04
     container: gcc:15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: apt-get update
       - run: apt-get install -y cmake ninja-build python3 zlib1g-dev libxml2-utils
       # The release builds this job optimised; GCC's bounds warnings differ
@@ -26,23 +26,23 @@ jobs:
   apple:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: brew install llvm ninja openssl@3 librsvg
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: altessa-s/rmlines-lib
           ref: ${{ env.RMLINES_REF }}
           path: .deps/rmlines
       - run: cmake -S .deps/rmlines -B build-rmlines -G Ninja -DCMAKE_C_COMPILER="$(brew --prefix llvm)/bin/clang" -DRMLINES_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/rmr-deps"
       - run: cmake --build build-rmlines --target install
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: altessa-s/rmdoc-lib
           ref: ${{ env.RMDOC_REF }}
           path: .deps/rmdoc
       - run: cmake -S .deps/rmdoc -B build-rmdoc -G Ninja -DCMAKE_C_COMPILER="$(brew --prefix llvm)/bin/clang" -DRMDOC_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/rmr-deps"
       - run: cmake --build build-rmdoc --target install
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: altessa-s/rmmarks-lib
           ref: ${{ env.RMMARKS_REF }}
@@ -85,18 +85,18 @@ jobs:
       # writes the files at checkout time.
       - run: apt-get update
       - run: apt-get install -y git clang libclang-rt-19-dev cmake ninja-build pkg-config python3 ca-certificates libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev libfontconfig1-dev zlib1g-dev poppler-utils librsvg2-bin libxml2-utils
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: altessa-s/rmlines-lib
           ref: ${{ env.RMLINES_REF }}
           path: .deps/rmlines
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: altessa-s/rmdoc-lib
           ref: ${{ env.RMDOC_REF }}
           path: .deps/rmdoc
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: altessa-s/rmmarks-lib
           ref: ${{ env.RMMARKS_REF }}
@@ -122,8 +122,8 @@ jobs:
   format:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
       # The same clang-format release on every machine; .clang-format-ignore
