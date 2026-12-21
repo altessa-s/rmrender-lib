@@ -1,0 +1,96 @@
+# Copyright 2026 ALTESSA SOLUTIONS INC.
+# Use of this source code is governed by an MIT-style license that can be
+# found in the LICENSE file.
+
+name: Sibling libraries
+description: >
+  Checks out rmlines-lib, rmdoc-lib and rmmarks-lib at the given refs under
+  .deps, builds each without its tests with Ninja and installs it into one
+  prefix for this library's CMAKE_PREFIX_PATH.
+inputs:
+  cc:
+    description: >
+      The C compiler to build the libraries with. A job whose compiler path
+      is computed, such as Homebrew's clang, writes it to the job's env in an
+      earlier step and passes that.
+    required: true
+  prefix:
+    description: >
+      The directory the libraries are installed into. A literal
+      $RUNNER_TEMP or $GITHUB_WORKSPACE in it is replaced by the shell's
+      value, which inside a job container differs from the runner.temp and
+      github.workspace expressions.
+    required: true
+  rmlines-ref:
+    description: The rmlines-lib ref to build.
+    required: true
+  rmdoc-ref:
+    description: The rmdoc-lib ref to build.
+    required: true
+  rmmarks-ref:
+    description: The rmmarks-lib ref to build.
+    required: true
+  tools:
+    description: RMLINES_BUILD_TOOLS for rmlines-lib, ON to build rmdump too.
+    required: false
+    default: "ON"
+  build-type:
+    description: CMAKE_BUILD_TYPE for every library; empty leaves it unset.
+    required: false
+    default: ""
+  shared:
+    description: BUILD_SHARED_LIBS for every library; empty leaves it unset.
+    required: false
+    default: ""
+  c-flags:
+    description: CMAKE_C_FLAGS for every library; empty leaves it unset.
+    required: false
+    default: ""
+  persist-credentials:
+    description: Whether the checkouts keep the token in their git config.
+    required: false
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: ${{ inputs.persist-credentials }}
+        repository: altessa-s/rmlines-lib
+        ref: ${{ inputs.rmlines-ref }}
+        path: .deps/rmlines
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: ${{ inputs.persist-credentials }}
+        repository: altessa-s/rmdoc-lib
+        ref: ${{ inputs.rmdoc-ref }}
+        path: .deps/rmdoc
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: ${{ inputs.persist-credentials }}
+        repository: altessa-s/rmmarks-lib
+        ref: ${{ inputs.rmmarks-ref }}
+        path: .deps/rmmarks
+    - name: Build and install rmlines, rmdoc and rmmarks
+      shell: bash
+      env:
+        SIBLING_CC: ${{ inputs.cc }}
+        SIBLING_PREFIX: ${{ inputs.prefix }}
+        SIBLING_TOOLS: ${{ inputs.tools }}
+        SIBLING_BUILD_TYPE: ${{ inputs.build-type }}
+        SIBLING_SHARED: ${{ inputs.shared }}
+        SIBLING_C_FLAGS: ${{ inputs.c-flags }}
+      run: |
+        prefix=${SIBLING_PREFIX//'$RUNNER_TEMP'/$RUNNER_TEMP}
+        prefix=${prefix//'$GITHUB_WORKSPACE'/$GITHUB_WORKSPACE}
+        common=(-G Ninja -DCMAKE_C_COMPILER="$SIBLING_CC" -DCMAKE_INSTALL_PREFIX="$prefix")
+        if [ -n "$SIBLING_BUILD_TYPE" ]; then common+=(-DCMAKE_BUILD_TYPE="$SIBLING_BUILD_TYPE"); fi
+        if [ -n "$SIBLING_SHARED" ]; then common+=(-DBUILD_SHARED_LIBS="$SIBLING_SHARED"); fi
+        if [ -n "$SIBLING_C_FLAGS" ]; then common+=(-DCMAKE_C_FLAGS="$SIBLING_C_FLAGS"); fi
+        for name in rmlines rmdoc rmmarks; do
+          upper=$(echo "$name" | tr '[:lower:]' '[:upper:]')
+          args=("${common[@]}" -D"${upper}_BUILD_TESTS"=OFF)
+          if [ "$name" = rmlines ]; then args+=(-DRMLINES_BUILD_TOOLS="$SIBLING_TOOLS"); fi
+          cmake -S ".deps/$name" -B "build-$name" "${args[@]}"
+          cmake --build "build-$name" --target install
+        done
