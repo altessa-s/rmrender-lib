@@ -41,7 +41,13 @@ int main(void) {
   char root[256];
   test_windows_temp_directory(root, sizeof root);
 #else
-  char root[] = "/tmp/rmr-template-XXXXXX";
+  /* Under TMPDIR when it is set, as svg_check.h places its files. The root
+   * is kept short enough for the directory names built under it. */
+  const char* directory = getenv("TMPDIR");
+  char root[200];
+  int written = snprintf(root, sizeof root, "%s/rmr-template-XXXXXX",
+                         directory && *directory ? directory : "/tmp");
+  CHECK(written > 0 && (size_t)written < sizeof root);
   CHECK(mkdtemp(root));
 #endif
 
@@ -98,6 +104,14 @@ int main(void) {
                                   &model));
     CHECK(!model);
   }
+
+  /* A single-directory store reads the bundled copy, which the layered
+   * store above hid behind the custom one. */
+  rmr_template_store* single = nullptr;
+  OK(rmr_template_store_create(bundled, nullptr, &single, nullptr));
+  OK(rmr_template_store_resolve(single, (rm_str){"Paper", 5}, &model));
+  CHECK(model && model->count == 1);
+  rmr_template_store_free(single);
 
   write_template(custom, "Paper", "invalid");
   CHECK(rmr_template_store_resolve(store, (rm_str){"Paper", 5}, &model) !=

@@ -307,6 +307,16 @@ static void update_both(const fixture* f, const rmr_apple_pdf_source* src,
 
   assert(s == RMR_OK);
 
+  /* With null options the update is the one without: the source unchanged
+   * at its start and an update of the same length after it. */
+  rmr_buffer optioned = {0};
+  assert(rmr_apple_pdf_incremental_with_options(src, pages, 2, nullptr, nullptr,
+                                                nullptr, nullptr, &optioned,
+                                                nullptr, &error) == RMR_OK);
+  assert(optioned.size == updated->size && optioned.size > f->n &&
+         !memcmp(optioned.bytes, f->bytes, f->n));
+  rmr_buffer_free(&optioned);
+
   rmr_buffer native = {0};
   const rmr_plan* plans[] = {marks};
   assert(rmr_apple_pdf_sheets(plans, &pages[0].sheet, 1, nullptr, nullptr,

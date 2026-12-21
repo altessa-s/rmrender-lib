@@ -286,6 +286,25 @@ static void grain_options(void) {
   CHECK(forms == 1);
   rmr_buffer_free(&read);
 
+  /* The sheets export without options draws the default grain, as null
+   * options do. */
+  OK(rmr_linux_pdf_sheets(
+      plans,
+      &(rmr_sheet){.width = 8, .height = 8, .transform = {1, 0, 0, -1, 0, 8}},
+      1, nullptr, nullptr, nullptr, &read, nullptr));
+  int plain_forms = 0, plain_images = 0;
+  uint8_t plain_alpha = 0;
+  grain_shape(read, &plain_forms, &plain_images, &plain_alpha);
+  rmr_buffer_free(&read);
+  OK(rmr_linux_pdf_sheets_with_options(
+      plans,
+      &(rmr_sheet){.width = 8, .height = 8, .transform = {1, 0, 0, -1, 0, 8}},
+      1, nullptr, nullptr, nullptr, nullptr, &read, nullptr));
+  grain_shape(read, &forms, &images, &alpha);
+  CHECK(read.size > 0 && plain_forms == forms && plain_images == images &&
+        plain_alpha == alpha);
+  rmr_buffer_free(&read);
+
   rmr_pdf_options wrong[] = {options, options, options};
   wrong[0].abi_version = RMR_PDF_OPTIONS_ABI + 1;
   wrong[1].struct_size = offsetof(rmr_pdf_options, grain);
@@ -731,6 +750,15 @@ static void pdf_source(void) {
   OK(rmr_linux_pdf_overlay(src, pages, 2, nullptr, nullptr, nullptr, &pdf,
                            nullptr, &error));
   FPDF_DOCUMENT doc = FPDF_LoadMemDocument64(pdf.bytes, pdf.size, nullptr);
+  CHECK(doc && FPDF_GetPageCount(doc) == 2);
+  FPDF_CloseDocument(doc);
+  rmr_buffer_free(&pdf);
+
+  /* Null options select the defaults the overlay without options uses. */
+  OK(rmr_linux_pdf_overlay_with_options(src, pages, 2, nullptr, nullptr,
+                                        nullptr, nullptr, &pdf, nullptr,
+                                        &error));
+  doc = FPDF_LoadMemDocument64(pdf.bytes, pdf.size, nullptr);
   CHECK(doc && FPDF_GetPageCount(doc) == 2);
   FPDF_CloseDocument(doc);
   rmr_buffer_free(&pdf);

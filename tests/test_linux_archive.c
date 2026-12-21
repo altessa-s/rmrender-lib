@@ -117,6 +117,20 @@ int main(int argc, char** argv) {
             document, nullptr, nullptr, RMR_PAPER_A4, 1, nullptr, nullptr,
             nullptr, &output, &report, &error) == RMR_ERR_UNSUPPORTED);
 
+  /* The recomposed export without options is the one with null options: the
+   * same file and the same report. */
+  rmr_buffer recomposed = {0}, optioned = {0};
+  OK(rmr_linux_document_pdf_recomposed(document, nullptr, nullptr, RMR_PAPER_A4,
+                                       0, nullptr, nullptr, nullptr,
+                                       &recomposed, &report, &error));
+  CHECK(report.document_pages == 2 && report.rendered_pages == 2);
+  OK(rmr_linux_document_pdf_recomposed_with_options(
+      document, nullptr, nullptr, RMR_PAPER_A4, 0, nullptr, nullptr, nullptr,
+      nullptr, &optioned, &report, &error));
+  CHECK(report.document_pages == 2 && same_bytes(&recomposed, &optioned));
+  rmr_buffer_free(&recomposed);
+  rmr_buffer_free(&optioned);
+
   rmr_archive_document_free(document);
 
   /* Failures keep the message of the check that tripped, including the
