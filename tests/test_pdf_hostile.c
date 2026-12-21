@@ -18,6 +18,7 @@
 #include <zlib.h>
 
 #include "rmr_internal.h"
+#include "rmr_pdf_edit.h"
 
 /* Growable PDF byte buffer that also records the offset and generation of each
  * numbered object for the cross-reference table. */
@@ -773,6 +774,25 @@ static void hostile_pages(void) {
          RMR_OK);
   assert(g[1].media.x == 10 && g[1].media.y == 20 && g[1].media.width == 40 &&
          g[1].rotate == 0);
+
+  /* rmr_pdf_page_at answers with the same geometry for each page, and for a
+   * page past the end only with the count, its output left alone. */
+  for (size_t i = 0; i < 2; i++) {
+    rmr_pdf_page_geometry one = {0};
+    count = 0;
+    assert(rmr_pdf_page_at((uint8_t*)f.b, f.n, nullptr, i, &one, &count,
+                           nullptr) == RMR_OK);
+    assert(count == 2 && one.has_media == g[i].has_media &&
+           one.rotate == g[i].rotate && one.media.x == g[i].media.x &&
+           one.media.y == g[i].media.y && one.media.width == g[i].media.width &&
+           one.media.height == g[i].media.height);
+  }
+
+  rmr_pdf_page_geometry past = {.rotate = -1};
+  count = 0;
+  assert(rmr_pdf_page_at((uint8_t*)f.b, f.n, nullptr, 2, &past, &count,
+                         nullptr) == RMR_OK);
+  assert(count == 2 && past.rotate == -1 && !past.has_media);
   free(f.b);
 }
 

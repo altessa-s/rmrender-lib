@@ -5,6 +5,7 @@
 #include <rmrender/output.h>
 
 #include "rmr_internal.h"
+#include "rmr_pdf_edit.h"
 #include "rmr_utf8.h"
 #ifdef RMRENDER_TESTING
 /* The number of allocations left before a test hook fails one. */
@@ -147,6 +148,14 @@ rmr_status rmr_page_to_pdf(rmr_rect v, double scale, rmr_transform* out,
 rmr_point rmr_transform_point(rmr_transform t, rmr_point p) {
   return (rmr_point){t.a * p.x + t.c * p.y + t.tx,
                      t.b * p.x + t.d * p.y + t.ty};
+}
+
+/* Composes two affine transforms, applying a then b. */
+rmr_transform rmr_transform_concat(rmr_transform a, rmr_transform b) {
+  return (rmr_transform){
+      b.a * a.a + b.c * a.b,          b.b * a.a + b.d * a.b,
+      b.a * a.c + b.c * a.d,          b.b * a.c + b.d * a.d,
+      b.a * a.tx + b.c * a.ty + b.tx, b.b * a.tx + b.d * a.ty + b.ty};
 }
 
 /* Returns the width and height in points of a page of the paper on a w by h

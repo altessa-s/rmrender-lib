@@ -139,14 +139,6 @@ rmr_status rmr_linux_pdf_source_size(const rmr_linux_pdf_source* s, size_t page,
   return RMR_OK;
 }
 
-/* Composes two affine transforms, applying a then b. */
-static rmr_transform concat(rmr_transform a, rmr_transform b) {
-  return (rmr_transform){
-      b.a * a.a + b.c * a.b,          b.b * a.a + b.d * a.b,
-      b.a * a.c + b.c * a.d,          b.b * a.c + b.d * a.d,
-      b.a * a.tx + b.c * a.ty + b.tx, b.b * a.tx + b.d * a.ty + b.ty};
-}
-
 /* Maps a source page's visible box, through its rotation, into page p's
  * placement rectangle and sheet transform. */
 static rmr_transform placement(const rmr_linux_pdf_source* source,
@@ -154,8 +146,10 @@ static rmr_transform placement(const rmr_linux_pdf_source* source,
   rmr_rect m = source->visible[p->source_page], r = p->source_rect;
   rmr_transform t =
       rmr_pdfium_normalize(m, source->geometry[p->source_page].rotate);
-  return concat(concat(t, (rmr_transform){r.width, 0, 0, r.height, r.x, r.y}),
-                p->sheet.transform);
+  return rmr_transform_concat(
+      rmr_transform_concat(t,
+                           (rmr_transform){r.width, 0, 0, r.height, r.x, r.y}),
+      p->sheet.transform);
 }
 
 /* Returns the inverse of an invertible affine transform. */

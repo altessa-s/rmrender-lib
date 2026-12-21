@@ -385,63 +385,139 @@ static rmr_status draw_text(apple_context* a, const rmr_draw* d) {
   return RMR_OK;
 }
 
-/* rmr_backend draw: dispatch to the PDF/image/text/path drawers, opening
- * and closing transparency groups as the command stream's group changes. */
-static rmr_status draw(void* context, const rmr_draw* d) {
-  apple_context* a = context;
+/* Opens d's transparency group when the command stream moves into another
+ * one, closing the group the previous command was in. */
+static void enter_group(apple_context* a, const rmr_draw* d) {
+  if (a->group == d->group) return;
 
-  if (a->group != d->group) {
-    close_group(a);
+  close_group(a);
 
-    if (d->group) {
-      CGContextSaveGState(a->cg);
-      CGContextSetBlendMode(a->cg, blend(d->group_blend));
-      CGContextSetAlpha(a->cg, d->group_alpha);
-      CGContextBeginTransparencyLayer(a->cg, nullptr);
-      a->group = d->group;
+  if (d->group) {
+    CGContextSaveGState(a->cg);
+    CGContextSetBlendMode(a->cg, blend(d->group_blend));
+    CGContextSetAlpha(a->cg, d->group_alpha);
+    CGContextBeginTransparencyLayer(a->cg, nullptr);
+    a->group = d->group;
+  }
+}
+
+/* Cuts d's eraser paths out of *path, a stroke first turned into its
+ * outline. *path is replaced by the result, or released and nulled on
+ * failure; erasing needs macOS 13 or iOS 16. */
+static rmr_status erase_path(const rmr_draw* d, CGPathRef* path) {
+  if (__builtin_available(macOS 13.0, iOS 16.0, *)) {
+    if (d->mode == RMR_STROKE) {
+      CGPathRef outline = CGPathCreateCopyByStrokingPath(
+          *path, nullptr, d->line_width, line_cap(d->cap), line_join(d->join),
+          d->miter_limit != 0 ? d->miter_limit : 10);
+      CGPathRelease(*path);
+      *path = outline;
+
+      if (!*path) return RMR_ERR_OUT_OF_MEMORY;
     }
+
+    for (size_t i = 0; i < d->eraser_count; i++) {
+      CGPathRef mask = make_path(d->erasers[i]);
+
+      if (!mask) {
+        CGPathRelease(*path);
+        *path = nullptr;
+        return RMR_ERR_OUT_OF_MEMORY;
+      }
+
+      CGPathRef cut = CGPathCreateCopyBySubtractingPath(*path, mask, false);
+      CGPathRelease(mask);
+      CGPathRelease(*path);
+      *path = cut;
+
+      if (!*path) return RMR_ERR_BACKEND;
+    }
+
+    return RMR_OK;
   }
 
-  if (d->mode == RMR_PDF) return draw_pdf(a, d);
-  if (d->mode == RMR_IMAGE) return draw_image(a, d);
-  if (d->mode == RMR_TEXT) return draw_text(a, d);
+  CGPathRelease(*path);
+  *path = nullptr;
+  return RMR_ERR_UNSUPPORTED;
+}
 
+/* Fills and then strokes the current path in d's two colors. */
+static void fill_stroke_path(apple_context* a, const rmr_draw* d) {
+  CGContextSetAlpha(a->cg, 1);
+  CGContextSetRGBFillColor(a->cg, d->color.red, d->color.green, d->color.blue,
+                           d->color.alpha);
+  CGContextSetRGBStrokeColor(a->cg, d->stroke_color.red, d->stroke_color.green,
+                             d->stroke_color.blue, d->stroke_color.alpha);
+  CGContextSetLineWidth(a->cg, d->line_width);
+  CGContextSetLineCap(a->cg, line_cap(d->cap));
+  CGContextSetLineJoin(a->cg, line_join(d->join));
+  CGContextSetMiterLimit(a->cg, d->miter_limit != 0 ? d->miter_limit : 10);
+  CGContextDrawPath(a->cg, kCGPathFillStroke);
+}
+
+/* Fills the current path in d's opaque color, through d's grain mask when it
+ * has one: the path then clips the mask image instead. */
+static rmr_status fill_path(apple_context* a, const rmr_draw* d) {
+  CGContextSetRGBFillColor(a->cg, d->color.red, d->color.green, d->color.blue,
+                           1);
+
+  if (!d->mask.bytes) {
+    CGContextFillPath(a->cg);
+    return RMR_OK;
+  }
+
+  const rmr_mask_view* m = &d->mask;
+  rmr_mask_view seen;
+
+  if (a->masks && a->masks(a->masks_context, m, &seen)) m = &seen;
+
+  CGDataProviderRef provider = owned_provider(m->bytes, m->stride * m->height);
+  CGImageRef image =
+      provider ? CGImageMaskCreate(m->width, m->height, 1, 1, m->stride,
+                                   provider, nullptr, false)
+               : nullptr;
+
+  if (provider) CGDataProviderRelease(provider);
+
+  if (!image) return RMR_ERR_OUT_OF_MEMORY;
+
+  CGContextClip(a->cg);
+  CGContextSetInterpolationQuality(a->cg, kCGInterpolationNone);
+  /* Images have their own bottom-up placement; page coordinates are
+   * top-down. Flip just the image so packed row zero stays at box.y. */
+  CGContextTranslateCTM(a->cg, m->box.x, m->box.y + m->box.height);
+  CGContextScaleCTM(a->cg, 1, -1);
+  CGContextDrawImage(a->cg, CGRectMake(0, 0, m->box.width, m->box.height),
+                     image);
+  CGImageRelease(image);
+  return RMR_OK;
+}
+
+/* Strokes the current path in d's opaque color and line style. */
+static void stroke_path(apple_context* a, const rmr_draw* d) {
+  CGContextSetRGBStrokeColor(a->cg, d->color.red, d->color.green, d->color.blue,
+                             1);
+  CGContextSetLineWidth(a->cg, d->line_width);
+  CGContextSetLineCap(a->cg, d->cap == RMR_CAP_ROUND    ? kCGLineCapRound
+                             : d->cap == RMR_CAP_SQUARE ? kCGLineCapSquare
+                                                        : kCGLineCapButt);
+  CGContextSetLineJoin(a->cg, line_join(d->join));
+  CGContextSetMiterLimit(a->cg, d->miter_limit != 0 ? d->miter_limit : 10);
+  CGContextStrokePath(a->cg);
+}
+
+/* Draws a fill, stroke or fill-and-stroke command: builds its path, cuts
+ * its erasers out (an erased stroke is filled as its outline) and paints
+ * the result blended and faded as d says. */
+static rmr_status draw_path(apple_context* a, const rmr_draw* d) {
   CGPathRef path = make_path(d->path);
 
   if (!path) return RMR_ERR_OUT_OF_MEMORY;
 
   if (d->eraser_count) {
-    if (__builtin_available(macOS 13.0, iOS 16.0, *)) {
-      if (d->mode == RMR_STROKE) {
-        CGPathRef outline = CGPathCreateCopyByStrokingPath(
-            path, nullptr, d->line_width, line_cap(d->cap), line_join(d->join),
-            d->miter_limit != 0 ? d->miter_limit : 10);
-        CGPathRelease(path);
-        path = outline;
+    rmr_status s = erase_path(d, &path);
 
-        if (!path) return RMR_ERR_OUT_OF_MEMORY;
-      }
-
-      for (size_t i = 0; i < d->eraser_count; i++) {
-        CGPathRef mask = make_path(d->erasers[i]);
-
-        if (!mask) {
-          CGPathRelease(path);
-          return RMR_ERR_OUT_OF_MEMORY;
-        }
-
-        CGPathRef cut = CGPathCreateCopyBySubtractingPath(path, mask, false);
-        CGPathRelease(mask);
-        CGPathRelease(path);
-        path = cut;
-
-        if (!path) return RMR_ERR_BACKEND;
-      }
-
-    } else {
-      CGPathRelease(path);
-      return RMR_ERR_UNSUPPORTED;
-    }
+    if (s != RMR_OK) return s;
   }
 
   /* Erased away, or no contour to begin with: nothing to paint. Not even a
@@ -460,69 +536,35 @@ static rmr_status draw(void* context, const rmr_draw* d) {
   CGContextSetAlpha(a->cg, d->color.alpha);
   CGContextAddPath(a->cg, path);
   CGPathRelease(path);
+  rmr_status s = RMR_OK;
 
-  if (d->mode == RMR_FILL_STROKE) {
-    CGContextSetAlpha(a->cg, 1);
-    CGContextSetRGBFillColor(a->cg, d->color.red, d->color.green, d->color.blue,
-                             d->color.alpha);
-    CGContextSetRGBStrokeColor(a->cg, d->stroke_color.red,
-                               d->stroke_color.green, d->stroke_color.blue,
-                               d->stroke_color.alpha);
-    CGContextSetLineWidth(a->cg, d->line_width);
-    CGContextSetLineCap(a->cg, line_cap(d->cap));
-    CGContextSetLineJoin(a->cg, line_join(d->join));
-    CGContextSetMiterLimit(a->cg, d->miter_limit != 0 ? d->miter_limit : 10);
-    CGContextDrawPath(a->cg, kCGPathFillStroke);
-  } else if (d->mode == RMR_FILL || d->eraser_count) {
-    CGContextSetRGBFillColor(a->cg, d->color.red, d->color.green, d->color.blue,
-                             1);
-
-    if (d->mask.bytes) {
-      const rmr_mask_view* m = &d->mask;
-      rmr_mask_view seen;
-
-      if (a->masks && a->masks(a->masks_context, m, &seen)) m = &seen;
-
-      CGDataProviderRef provider =
-          owned_provider(m->bytes, m->stride * m->height);
-      CGImageRef image =
-          provider ? CGImageMaskCreate(m->width, m->height, 1, 1, m->stride,
-                                       provider, nullptr, false)
-                   : nullptr;
-
-      if (provider) CGDataProviderRelease(provider);
-
-      if (!image) {
-        CGContextRestoreGState(a->cg);
-        return RMR_ERR_OUT_OF_MEMORY;
-      }
-
-      CGContextClip(a->cg);
-      CGContextSetInterpolationQuality(a->cg, kCGInterpolationNone);
-      /* Images have their own bottom-up placement; page coordinates are
-       * top-down. Flip just the image so packed row zero stays at box.y. */
-      CGContextTranslateCTM(a->cg, m->box.x, m->box.y + m->box.height);
-      CGContextScaleCTM(a->cg, 1, -1);
-      CGContextDrawImage(a->cg, CGRectMake(0, 0, m->box.width, m->box.height),
-                         image);
-      CGImageRelease(image);
-    } else
-
-      CGContextFillPath(a->cg);
-  } else {
-    CGContextSetRGBStrokeColor(a->cg, d->color.red, d->color.green,
-                               d->color.blue, 1);
-    CGContextSetLineWidth(a->cg, d->line_width);
-    CGContextSetLineCap(a->cg, d->cap == RMR_CAP_ROUND    ? kCGLineCapRound
-                               : d->cap == RMR_CAP_SQUARE ? kCGLineCapSquare
-                                                          : kCGLineCapButt);
-    CGContextSetLineJoin(a->cg, line_join(d->join));
-    CGContextSetMiterLimit(a->cg, d->miter_limit != 0 ? d->miter_limit : 10);
-    CGContextStrokePath(a->cg);
-  }
+  if (d->mode == RMR_FILL_STROKE)
+    fill_stroke_path(a, d);
+  else if (d->mode == RMR_FILL || d->eraser_count)
+    s = fill_path(a, d);
+  else
+    stroke_path(a, d);
 
   CGContextRestoreGState(a->cg);
-  return RMR_OK;
+  return s;
+}
+
+/* rmr_backend draw: dispatch to the PDF/image/text/path drawers, opening
+ * and closing transparency groups as the command stream's group changes. */
+static rmr_status draw(void* context, const rmr_draw* d) {
+  apple_context* a = context;
+  enter_group(a, d);
+
+  switch (d->mode) {
+    case RMR_PDF:
+      return draw_pdf(a, d);
+    case RMR_IMAGE:
+      return draw_image(a, d);
+    case RMR_TEXT:
+      return draw_text(a, d);
+    default:
+      return draw_path(a, d);
+  }
 }
 
 /* Build the rmr_backend vtable and runtime-available capability set. */

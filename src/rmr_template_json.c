@@ -274,8 +274,133 @@ static bool digit(parser* p) {
          p->source[p->pos] <= '9';
 }
 
+/* Declared ahead for parse_container, which parses each member with it. */
+static node* parse(parser* p, unsigned depth);
+
+/* Parses the members of the object or array that opens with c at the
+ * position before it into v, each member's value one level deeper; a
+ * failure is left in p. */
+static void parse_container(parser* p, node* v, char c, unsigned depth) {
+  v->type = c == '{' ? OBJECT : ARRAY;
+  p->pos++;
+  char close = c == '{' ? '}' : ']';
+
+  if (take(p, close)) return;
+
+  node** tail = &v->child;
+
+  do {
+    char* key = nullptr;
+
+    if (v->type == OBJECT) {
+      key = string(p);
+
+      if (!key || p->status != RMR_OK) return;
+
+      size_t key_work = strlen(key) + 1;
+
+      for (node* n = v->child; n; n = n->next) {
+        if (!work(p, key_work)) return;
+
+        if (!strcmp(n->key, key)) {
+          fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "duplicate JSON key");
+          return;
+        }
+      }
+
+      if (!take(p, ':')) {
+        fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "missing colon");
+        return;
+      }
+    }
+
+    node* child = parse(p, depth + 1);
+
+    if (!child || p->status != RMR_OK) return;
+
+    child->key = key;
+    *tail = child;
+    tail = &child->next;
+    v->count++;
+
+    if (take(p, close)) return;
+
+  } while (take(p, ','));
+
+  fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "missing JSON delimiter");
+}
+
+/* Parses the JSON number that starts with c at the position into v: its
+ * literal text, kept in the arena, and its finite value. */
+static void parse_number(parser* p, node* v, char c) {
+  v->type = NUMBER;
+  size_t start = p->pos;
+
+  if (c == '-') p->pos++;
+  if (!digit(p)) goto number_error;
+  if (p->source[p->pos] == '0')
+    p->pos++;
+  else
+
+    while (digit(p)) p->pos++;
+
+  if (p->pos < p->length && p->source[p->pos] == '.') {
+    p->pos++;
+
+    if (!digit(p)) goto number_error;
+
+    while (digit(p)) p->pos++;
+  }
+
+  if (p->pos < p->length &&
+      (p->source[p->pos] == 'e' || p->source[p->pos] == 'E')) {
+    p->pos++;
+
+    if (p->pos < p->length &&
+        (p->source[p->pos] == '+' || p->source[p->pos] == '-'))
+      p->pos++;
+    if (!digit(p)) goto number_error;
+
+    while (digit(p)) p->pos++;
+  }
+
+  size_t len = p->pos - start;
+  char* buffer = allocate(p, len + 1, 1);
+
+  if (!buffer) return;
+
+  memcpy(buffer, p->source + start, len);
+  v->text = buffer;
+  v->number = rmr_locale_number(buffer, nullptr, p->locale);
+
+  if (!isfinite(v->number)) goto number_error;
+
+  return;
+
+number_error:
+  fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "invalid JSON number");
+}
+
+/* Parses the null, true or false literal that starts with c at the position
+ * into v, or fails on anything else. */
+static void parse_literal(parser* p, node* v, char c) {
+  const char* literal = c == 'n'   ? "null"
+                        : c == 't' ? "true"
+                        : c == 'f' ? "false"
+                                   : "";
+  size_t n = strlen(literal);
+
+  if (!n || n > p->length - p->pos || memcmp(p->source + p->pos, literal, n))
+    fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "invalid JSON value");
+  else {
+    p->pos += n;
+    v->type = c == 'n' ? NIL : BOOLEAN;
+  }
+}
+
 /* Recursive-descent JSON value parser, returning an arena-allocated node
- * tree; depth bounds object/array nesting. */
+ * tree; depth bounds object/array nesting. Each kind of value is parsed by
+ * its own function, chosen by the value's first character. */
 static node* parse(parser* p, unsigned depth) {
   space(p);
 
@@ -299,117 +424,31 @@ static node* parse(parser* p, unsigned depth) {
 
   char c = p->source[p->pos];
 
-  if (c == '{' || c == '[') {
-    v->type = c == '{' ? OBJECT : ARRAY;
-    p->pos++;
-    char close = c == '{' ? '}' : ']';
-
-    if (take(p, close)) return v;
-
-    node** tail = &v->child;
-
-    do {
-      char* key = nullptr;
-
-      if (v->type == OBJECT) {
-        key = string(p);
-
-        if (!key || p->status != RMR_OK) return v;
-
-        size_t key_work = strlen(key) + 1;
-
-        for (node* n = v->child; n; n = n->next) {
-          if (!work(p, key_work)) return v;
-
-          if (!strcmp(n->key, key)) {
-            fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "duplicate JSON key");
-            return v;
-          }
-        }
-
-        if (!take(p, ':')) {
-          fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "missing colon");
-          return v;
-        }
-      }
-
-      node* child = parse(p, depth + 1);
-
-      if (!child || p->status != RMR_OK) return v;
-
-      child->key = key;
-      *tail = child;
-      tail = &child->next;
-      v->count++;
-
-      if (take(p, close)) return v;
-
-    } while (take(p, ','));
-
-    fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "missing JSON delimiter");
-  } else if (c == '"') {
-    v->type = STRING;
-    v->text = string(p);
-  } else if (c == '-' || (c >= '0' && c <= '9')) {
-    v->type = NUMBER;
-    size_t start = p->pos;
-
-    if (c == '-') p->pos++;
-    if (!digit(p)) goto number_error;
-    if (p->source[p->pos] == '0')
-      p->pos++;
-    else
-
-      while (digit(p)) p->pos++;
-
-    if (p->pos < p->length && p->source[p->pos] == '.') {
-      p->pos++;
-
-      if (!digit(p)) goto number_error;
-
-      while (digit(p)) p->pos++;
-    }
-
-    if (p->pos < p->length &&
-        (p->source[p->pos] == 'e' || p->source[p->pos] == 'E')) {
-      p->pos++;
-
-      if (p->pos < p->length &&
-          (p->source[p->pos] == '+' || p->source[p->pos] == '-'))
-        p->pos++;
-      if (!digit(p)) goto number_error;
-
-      while (digit(p)) p->pos++;
-    }
-
-    size_t len = p->pos - start;
-    char* buffer = allocate(p, len + 1, 1);
-
-    if (!buffer) return v;
-
-    memcpy(buffer, p->source + start, len);
-    v->text = buffer;
-    v->number = rmr_locale_number(buffer, nullptr, p->locale);
-
-    if (!isfinite(v->number)) goto number_error;
-
-    return v;
-
-  number_error:
-    fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "invalid JSON number");
-  } else {
-    const char* literal = c == 'n'   ? "null"
-                          : c == 't' ? "true"
-                          : c == 'f' ? "false"
-                                     : "";
-    size_t n = strlen(literal);
-
-    if (!n || n > p->length - p->pos || memcmp(p->source + p->pos, literal, n))
-      fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "invalid JSON value");
-    else {
-      p->pos += n;
-      v->type = c == 'n' ? NIL : BOOLEAN;
-    }
+  switch (c) {
+    case '{':
+    case '[':
+      parse_container(p, v, c, depth);
+      break;
+    case '"':
+      v->type = STRING;
+      v->text = string(p);
+      break;
+    case '-':
+    case '0':
+    case '1':
+    case '2':
+    case '3':
+    case '4':
+    case '5':
+    case '6':
+    case '7':
+    case '8':
+    case '9':
+      parse_number(p, v, c);
+      break;
+    default:
+      parse_literal(p, v, c);
+      break;
   }
 
   return v;

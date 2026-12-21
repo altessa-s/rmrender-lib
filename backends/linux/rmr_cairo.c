@@ -459,6 +459,199 @@ static rmr_status image_surface(const rmr_image_view* im, const rmr_limits* l,
   return status;
 }
 
+/* Reads the media box of embedded PDF page d->pdf_page, as rmr_pdf_pages
+ * resolves it, and the transform n that maps PDFium's visible box of the
+ * loaded page onto the unit square through the page's rotation. */
+static rmr_status pdf_page_geometry(const drawing* c, const rmr_draw* d,
+                                    FPDF_PAGE page, rmr_rect* media,
+                                    rmr_transform* n) {
+  size_t count = 0;
+  rmr_pdf_page_geometry g = {0};
+  rmr_status s = rmr_pdf_page_at(d->image.bytes, d->image.size, &c->limits,
+                                 d->pdf_page, &g, &count, nullptr);
+
+  /* The page-count bound is the one the per-page geometry table this used to
+   * allocate was held to. */
+  if (s == RMR_OK &&
+      (d->pdf_page >= count || count > c->limits.maximum_plan_bytes / sizeof g))
+    s = RMR_ERR_LIMIT;
+
+  if (s == RMR_OK && !g.has_media) s = RMR_ERR_UNSUPPORTED;
+
+  if (s != RMR_OK) return s;
+
+  FS_RECTF page_box;
+  *media = g.media;
+
+  if (!rmr_pdfium_visible_box(page, *media, &page_box)) return RMR_ERR_BACKEND;
+
+  rmr_rect m = {page_box.left, page_box.bottom, page_box.right - page_box.left,
+                page_box.top - page_box.bottom};
+  *n = rmr_pdfium_normalize(m, g.rotate);
+  return RMR_OK;
+}
+
+/* Forms page d->pdf_page of doc straight into the destination PDF: the page
+ * goes into a wrapper document as one form object, blended and faded as d
+ * says, which is clipped to d's path and submitted as the page's next
+ * part. */
+static rmr_status paint_pdf_as_form(drawing* c, const rmr_draw* d,
+                                    FPDF_DOCUMENT doc, rmr_rect media,
+                                    rmr_transform n) {
+  rmr_status s = segment_end(c);
+
+  if (s != RMR_OK) return s;
+
+  rmr_transform q = c->sheet.transform;
+  rmr_transform final =
+      rmr_transform_concat(rmr_transform_concat(n, d->image.transform), q);
+
+  FPDF_DOCUMENT wrapper = FPDF_CreateNewDocument();
+  FPDF_PAGE wrap =
+      wrapper ? FPDFPage_New(wrapper, 0, c->sheet.width, c->sheet.height)
+              : nullptr;
+
+  if (!wrap)
+    s = RMR_ERR_OUT_OF_MEMORY;
+  else {
+    s = rmr_pdfium_form(wrapper, wrap, doc, d->pdf_page, media, final);
+
+    if (s == RMR_OK) {
+      FPDF_PAGEOBJECT object = FPDFPage_GetObject(wrap, 0);
+      FPDFPageObj_SetBlendMode(object, d->blend == RMR_BLEND_DARKEN ? "Darken"
+                                       : d->blend == RMR_BLEND_MULTIPLY
+                                           ? "Multiply"
+                                           : "Normal");
+
+      if (!FPDFPageObj_SetFillColor(
+              object, 0, 0, 0, (unsigned int)lrint(d->color.alpha * 255)) ||
+          !FPDFPage_GenerateContent(wrap))
+        s = RMR_ERR_BACKEND;
+
+      rmr_buffer raw = {0}, clipped = {0};
+
+      if (s == RMR_OK) {
+        s = rmr_pdfium_save(wrapper, &c->limits, &raw);
+
+        if (s == RMR_ERR_LIMIT) c->over = true;
+      }
+
+      if (s == RMR_OK)
+        s = rmr_pdf_clip(raw.bytes, raw.size, d->path, q, &c->limits, &clipped);
+
+      /* The clipped page becomes the page's next part. */
+      if (s == RMR_OK) {
+        s = part_submit(c->parts, c->tag, nullptr, clipped);
+        clipped = (rmr_buffer){0};
+      }
+
+      rmr_buffer_free(&clipped);
+      rmr_buffer_free(&raw);
+    }
+
+    FPDF_ClosePage(wrap);
+  }
+
+  if (wrapper) FPDF_CloseDocument(wrapper);
+
+  segment_start(c);
+  return s;
+}
+
+/* Rasterizes page to a bitmap at the resolution the current transform
+ * gives it and composites the bitmap as an image, faded by d's alpha. */
+static rmr_status paint_pdf_raster(drawing* c, const rmr_draw* d,
+                                   FPDF_PAGE page, rmr_transform n) {
+  rmr_transform t = d->image.transform;
+  cairo_matrix_t cm;
+  cairo_get_matrix(c->cr, &cm);
+  double sx = hypot(cm.xx * t.a + cm.xy * t.b, cm.yx * t.a + cm.yy * t.b);
+  double sy = hypot(cm.xx * t.c + cm.xy * t.d, cm.yx * t.c + cm.yy * t.d);
+  size_t iw, ih;
+  rmr_status s = dimensions(fmax(1, sx), fmax(1, sy), &c->limits, &iw, &ih);
+
+  if (s == RMR_OK) {
+    cairo_surface_t* surf =
+        cairo_image_surface_create(CAIRO_FORMAT_ARGB32, (int)iw, (int)ih);
+
+    if (cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS)
+      s = RMR_ERR_OUT_OF_MEMORY;
+    else {
+      FPDF_BITMAP bm = FPDFBitmap_CreateEx(
+          (int)iw, (int)ih, FPDFBitmap_BGRA, cairo_image_surface_get_data(surf),
+          cairo_image_surface_get_stride(surf));
+
+      if (!bm)
+        s = RMR_ERR_BACKEND;
+      else {
+        FPDFBitmap_FillRect(bm, 0, 0, (int)iw, (int)ih, 0);
+
+        if (s == RMR_OK) {
+          n = rmr_pdfium_raw_transform(page, n);
+          double pw = FPDF_GetPageWidthF(page), ph = FPDF_GetPageHeightF(page);
+          FS_MATRIX matrix = {(float)(n.a * (double)iw),
+                              (float)(n.b * (double)ih),
+                              (float)(-n.c * (double)iw),
+                              (float)(-n.d * (double)ih),
+                              (float)((n.tx + n.c * ph) * (double)iw),
+                              (float)((n.ty + n.d * ph) * (double)ih)};
+          double xx[] = {matrix.e, matrix.a * pw + matrix.e,
+                         matrix.c * ph + matrix.e,
+                         matrix.a * pw + matrix.c * ph + matrix.e};
+          double yy[] = {matrix.f, matrix.b * pw + matrix.f,
+                         matrix.d * ph + matrix.f,
+                         matrix.b * pw + matrix.d * ph + matrix.f};
+          double left = xx[0], right = xx[0], top = yy[0], bottom = yy[0];
+
+          for (size_t k = 1; k < 4; k++) {
+            left = fmin(left, xx[k]);
+            right = fmax(right, xx[k]);
+            top = fmin(top, yy[k]);
+            bottom = fmax(bottom, yy[k]);
+          }
+
+          FS_RECTF clip = {(float)left, (float)top, (float)right,
+                           (float)bottom};
+
+          /* Use the same software glyph rasterizer on macOS and Linux. */
+          FPDF_RenderPageBitmapWithMatrix(bm, page, &matrix, &clip,
+                                          FPDF_NO_NATIVETEXT);
+        }
+
+        FPDFBitmap_Destroy(bm);
+
+        /* PDFium BGRA is straight alpha; Cairo ARGB32 is premultiplied. */
+        uint8_t* pixels = cairo_image_surface_get_data(surf);
+        size_t stride = (size_t)cairo_image_surface_get_stride(surf);
+
+        for (size_t yy = 0; yy < ih; yy++)
+
+          for (size_t xx = 0; xx < iw; xx++) {
+            uint8_t* v = pixels + yy * stride + xx * 4;
+
+            for (size_t channel = 0; channel < 3; channel++)
+              v[channel] = (uint8_t)(((unsigned)v[channel] * v[3] + 127) / 255);
+          }
+
+        cairo_surface_mark_dirty(surf);
+        cairo_matrix_t m = {t.a / (double)iw,
+                            t.b / (double)iw,
+                            t.c / (double)ih,
+                            t.d / (double)ih,
+                            t.tx,
+                            t.ty};
+        cairo_transform(c->cr, &m);
+        cairo_set_source_surface(c->cr, surf, 0, 0);
+        cairo_paint_with_alpha(c->cr, d->color.alpha);
+      }
+    }
+
+    cairo_surface_destroy(surf);
+  }
+
+  return s;
+}
+
 /* Paints an embedded PDF page. When c has a destination PDF, forms the
  * source page directly into it with blending and clipping applied via a
  * wrapper document; otherwise rasterizes the page to a bitmap and
@@ -477,210 +670,15 @@ static rmr_status paint_pdf_locked(drawing* c, const rmr_draw* d) {
   if (!doc) return RMR_ERR_BACKEND;
 
   FPDF_PAGE page = FPDF_LoadPage(doc, (int)d->pdf_page);
-  FS_RECTF page_box;
   rmr_status s = page ? RMR_OK : RMR_ERR_BACKEND;
   rmr_rect media = {0};
   rmr_transform n = {0};
-  rmr_pdf_page_geometry* geometry = nullptr;
 
-  if (s == RMR_OK) {
-    size_t count = 0;
-    s = rmr_pdf_pages(d->image.bytes, d->image.size, &c->limits, nullptr, 0,
-                      &count, nullptr);
+  if (s == RMR_OK) s = pdf_page_geometry(c, d, page, &media, &n);
 
-    if (s == RMR_OK &&
-        (d->pdf_page >= count ||
-         count > c->limits.maximum_plan_bytes / sizeof *geometry))
-      s = RMR_ERR_LIMIT;
-
-    if (s == RMR_OK) {
-      geometry = calloc(count, sizeof *geometry);
-
-      if (!geometry) s = RMR_ERR_OUT_OF_MEMORY;
-    }
-
-    if (s == RMR_OK)
-      s = rmr_pdf_pages(d->image.bytes, d->image.size, &c->limits, geometry,
-                        count, &count, nullptr);
-
-    if (s == RMR_OK && !geometry[d->pdf_page].has_media)
-      s = RMR_ERR_UNSUPPORTED;
-
-    if (s == RMR_OK) {
-      media = geometry[d->pdf_page].media;
-
-      if (!rmr_pdfium_visible_box(page, media, &page_box)) s = RMR_ERR_BACKEND;
-    }
-
-    if (s == RMR_OK) {
-      rmr_pdf_page_geometry g = geometry[d->pdf_page];
-      rmr_rect m = {page_box.left, page_box.bottom,
-                    page_box.right - page_box.left,
-                    page_box.top - page_box.bottom};
-
-      n = rmr_pdfium_normalize(m, g.rotate);
-    }
-
-    free(geometry);
-  }
-
-  if (s == RMR_OK && c->parts) {
-    s = segment_end(c);
-
-    if (s == RMR_OK) {
-      rmr_transform t = d->image.transform, q = c->sheet.transform;
-      rmr_transform a = {
-          t.a * n.a + t.c * n.b,          t.b * n.a + t.d * n.b,
-          t.a * n.c + t.c * n.d,          t.b * n.c + t.d * n.d,
-          t.a * n.tx + t.c * n.ty + t.tx, t.b * n.tx + t.d * n.ty + t.ty};
-      rmr_transform final = {
-          q.a * a.a + q.c * a.b,          q.b * a.a + q.d * a.b,
-          q.a * a.c + q.c * a.d,          q.b * a.c + q.d * a.d,
-          q.a * a.tx + q.c * a.ty + q.tx, q.b * a.tx + q.d * a.ty + q.ty};
-
-      FPDF_DOCUMENT wrapper = FPDF_CreateNewDocument();
-      FPDF_PAGE wrap =
-          wrapper ? FPDFPage_New(wrapper, 0, c->sheet.width, c->sheet.height)
-                  : nullptr;
-
-      if (!wrap)
-        s = RMR_ERR_OUT_OF_MEMORY;
-      else {
-        s = rmr_pdfium_form(wrapper, wrap, doc, d->pdf_page, media, final);
-
-        if (s == RMR_OK) {
-          FPDF_PAGEOBJECT object = FPDFPage_GetObject(wrap, 0);
-          FPDFPageObj_SetBlendMode(object,
-                                   d->blend == RMR_BLEND_DARKEN     ? "Darken"
-                                   : d->blend == RMR_BLEND_MULTIPLY ? "Multiply"
-                                                                    : "Normal");
-
-          if (!FPDFPageObj_SetFillColor(
-                  object, 0, 0, 0, (unsigned int)lrint(d->color.alpha * 255)) ||
-              !FPDFPage_GenerateContent(wrap))
-            s = RMR_ERR_BACKEND;
-
-          rmr_buffer raw = {0}, clipped = {0};
-
-          if (s == RMR_OK) {
-            s = rmr_pdfium_save(wrapper, &c->limits, &raw);
-
-            if (s == RMR_ERR_LIMIT) c->over = true;
-          }
-
-          if (s == RMR_OK)
-            s = rmr_pdf_clip(raw.bytes, raw.size, d->path, q, &c->limits,
-                             &clipped);
-
-          /* The clipped page becomes the page's next part. */
-          if (s == RMR_OK) {
-            s = part_submit(c->parts, c->tag, nullptr, clipped);
-            clipped = (rmr_buffer){0};
-          }
-
-          rmr_buffer_free(&clipped);
-          rmr_buffer_free(&raw);
-        }
-
-        FPDF_ClosePage(wrap);
-      }
-
-      if (wrapper) FPDF_CloseDocument(wrapper);
-
-      segment_start(c);
-    }
-
-  } else if (s == RMR_OK) {
-    rmr_transform t = d->image.transform;
-    cairo_matrix_t cm;
-    cairo_get_matrix(c->cr, &cm);
-    double sx = hypot(cm.xx * t.a + cm.xy * t.b, cm.yx * t.a + cm.yy * t.b);
-    double sy = hypot(cm.xx * t.c + cm.xy * t.d, cm.yx * t.c + cm.yy * t.d);
-    size_t iw, ih;
-    s = dimensions(fmax(1, sx), fmax(1, sy), &c->limits, &iw, &ih);
-
-    if (s == RMR_OK) {
-      cairo_surface_t* surf =
-          cairo_image_surface_create(CAIRO_FORMAT_ARGB32, (int)iw, (int)ih);
-
-      if (cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS)
-        s = RMR_ERR_OUT_OF_MEMORY;
-      else {
-        FPDF_BITMAP bm =
-            FPDFBitmap_CreateEx((int)iw, (int)ih, FPDFBitmap_BGRA,
-                                cairo_image_surface_get_data(surf),
-                                cairo_image_surface_get_stride(surf));
-
-        if (!bm)
-          s = RMR_ERR_BACKEND;
-        else {
-          FPDFBitmap_FillRect(bm, 0, 0, (int)iw, (int)ih, 0);
-
-          if (s == RMR_OK) {
-            n = rmr_pdfium_raw_transform(page, n);
-            double pw = FPDF_GetPageWidthF(page),
-                   ph = FPDF_GetPageHeightF(page);
-            FS_MATRIX matrix = {(float)(n.a * (double)iw),
-                                (float)(n.b * (double)ih),
-                                (float)(-n.c * (double)iw),
-                                (float)(-n.d * (double)ih),
-                                (float)((n.tx + n.c * ph) * (double)iw),
-                                (float)((n.ty + n.d * ph) * (double)ih)};
-            double xx[] = {matrix.e, matrix.a * pw + matrix.e,
-                           matrix.c * ph + matrix.e,
-                           matrix.a * pw + matrix.c * ph + matrix.e};
-            double yy[] = {matrix.f, matrix.b * pw + matrix.f,
-                           matrix.d * ph + matrix.f,
-                           matrix.b * pw + matrix.d * ph + matrix.f};
-            double left = xx[0], right = xx[0], top = yy[0], bottom = yy[0];
-
-            for (size_t k = 1; k < 4; k++) {
-              left = fmin(left, xx[k]);
-              right = fmax(right, xx[k]);
-              top = fmin(top, yy[k]);
-              bottom = fmax(bottom, yy[k]);
-            }
-
-            FS_RECTF clip = {(float)left, (float)top, (float)right,
-                             (float)bottom};
-
-            /* Use the same software glyph rasterizer on macOS and Linux. */
-            FPDF_RenderPageBitmapWithMatrix(bm, page, &matrix, &clip,
-                                            FPDF_NO_NATIVETEXT);
-          }
-
-          FPDFBitmap_Destroy(bm);
-
-          /* PDFium BGRA is straight alpha; Cairo ARGB32 is premultiplied. */
-          uint8_t* pixels = cairo_image_surface_get_data(surf);
-          size_t stride = (size_t)cairo_image_surface_get_stride(surf);
-
-          for (size_t yy = 0; yy < ih; yy++)
-
-            for (size_t xx = 0; xx < iw; xx++) {
-              uint8_t* v = pixels + yy * stride + xx * 4;
-
-              for (size_t channel = 0; channel < 3; channel++)
-                v[channel] =
-                    (uint8_t)(((unsigned)v[channel] * v[3] + 127) / 255);
-            }
-
-          cairo_surface_mark_dirty(surf);
-          cairo_matrix_t m = {t.a / (double)iw,
-                              t.b / (double)iw,
-                              t.c / (double)ih,
-                              t.d / (double)ih,
-                              t.tx,
-                              t.ty};
-          cairo_transform(c->cr, &m);
-          cairo_set_source_surface(c->cr, surf, 0, 0);
-          cairo_paint_with_alpha(c->cr, d->color.alpha);
-        }
-      }
-
-      cairo_surface_destroy(surf);
-    }
-  }
+  if (s == RMR_OK)
+    s = c->parts ? paint_pdf_as_form(c, d, doc, media, n)
+                 : paint_pdf_raster(c, d, page, n);
 
   if (page) FPDF_ClosePage(page);
 
@@ -711,23 +709,186 @@ static rmr_status begin(void* ctx, rmr_rect viewport) {
   return RMR_OK;
 }
 
-/* Backend draw callback: manages the transparency group, applies the
- * draw's stroke/fill/color state, then paints an image, PDF page, mask,
- * text, or vector path, finally cutting out any eraser ink drawn earlier
- * in the same isolated group. */
+/* Opens d's transparency group when the command stream moves into another
+ * one, flattening the group the previous command was in. */
+static void enter_group(drawing* c, const rmr_draw* d) {
+  if (c->group == d->group) return;
+
+  group_end(c);
+
+  if (d->group) {
+    cairo_push_group(c->cr);
+    c->group = d->group;
+    c->alpha = d->group_alpha;
+    c->blend = d->group_blend;
+  }
+}
+
+/* Paints d's image through its transform, faded by d's alpha, inside the
+ * clip draw has set. */
+static rmr_status paint_image(drawing* c, const rmr_draw* d) {
+  cairo_surface_t* image = nullptr;
+  rmr_status s = image_surface(&d->image, &c->limits, &image);
+
+  if (s == RMR_OK) {
+    rmr_transform t = d->image.transform;
+    double w = cairo_image_surface_get_width(image),
+           h = cairo_image_surface_get_height(image);
+    cairo_matrix_t m = {t.a / w, t.b / w, t.c / h, t.d / h, t.tx, t.ty};
+    cairo_transform(c->cr, &m);
+    cairo_set_source_surface(c->cr, image, 0, 0);
+    cairo_paint_with_alpha(c->cr, d->color.alpha);
+    cairo_surface_destroy(image);
+  }
+
+  return s;
+}
+
+/* Shows d's text label with its baseline at d's origin. Takes the font lock,
+ * which draw releases once the context is restored. */
+static void paint_text(drawing* c, const rmr_draw* d) {
+  cairo_t* cr = c->cr;
+  c->has_text = true;
+  rmr_linux_font_lock();
+  PangoLayout* p =
+      rmr_linux_label(cr, d->text.utf8, d->text.size, d->text.font_size);
+  cairo_move_to(
+      cr, d->text.origin.x,
+      d->text.origin.y - (double)pango_layout_get_baseline(p) / PANGO_SCALE);
+  pango_cairo_show_layout(cr, p);
+  g_object_unref(p);
+}
+
+/* Paints d's ink through its 1-bit grain mask inside the path's clip: in a
+ * group faded to its alpha when the ink is translucent, or when grain asks
+ * for a group, on a PDF page. */
+static rmr_status paint_masked(drawing* c, const rmr_draw* d) {
+  cairo_t* cr = c->cr;
+  cairo_clip(cr);
+  size_t mw, mh;
+  rmr_status s = dimensions((double)d->mask.width, (double)d->mask.height,
+                            &c->limits, &mw, &mh);
+
+  if (s == RMR_OK) {
+    cairo_surface_t* mask =
+        cairo_image_surface_create(CAIRO_FORMAT_A8, (int)mw, (int)mh);
+
+    if (cairo_surface_status(mask) != CAIRO_STATUS_SUCCESS)
+      s = RMR_ERR_OUT_OF_MEMORY;
+    else {
+      uint8_t* data = cairo_image_surface_get_data(mask);
+      size_t stride = (size_t)cairo_image_surface_get_stride(mask);
+
+      for (size_t y = 0; y < mh; y++)
+
+        for (size_t x = 0; x < mw; x++)
+          data[y * stride + x] =
+              (d->mask.bytes[y * d->mask.stride + x / 8] & (128u >> (x % 8)))
+                  ? 0
+                  : 255;
+
+      cairo_surface_mark_dirty(mask);
+      cairo_translate(cr, d->mask.box.x, d->mask.box.y);
+      cairo_scale(cr, d->mask.box.width / (double)mw,
+                  d->mask.box.height / (double)mh);
+      cairo_pattern_t* pat = cairo_pattern_create_for_surface(mask);
+      cairo_pattern_set_filter(pat, CAIRO_FILTER_NEAREST);
+      /* Translucent ink is masked opaque in a group painted at its alpha.
+       * Opaque ink is masked straight onto the page unless grain asks for
+       * the group too: a group repeats the clip inside it, and viewers
+       * antialias the edge twice, lighter than the Apple backend draws it.
+       */
+      bool layered =
+          c->parts && (d->color.alpha < 1 || c->grain == RMR_PDF_GRAIN_GROUP);
+
+      if (layered) {
+        cairo_push_group(cr);
+        cairo_set_source_rgba(cr, d->color.red, d->color.green, d->color.blue,
+                              1);
+      }
+
+      cairo_mask(cr, pat);
+      cairo_pattern_destroy(pat);
+
+      if (layered) {
+        cairo_pop_group_to_source(cr);
+        cairo_paint_with_alpha(cr, d->color.alpha);
+      }
+    }
+
+    cairo_surface_destroy(mask);
+  }
+
+  return s;
+}
+
+/* Paints the current path as d's mode says: through the grain mask when d
+ * has one, otherwise stroked, filled and stroked, or filled. */
+static rmr_status paint_path(drawing* c, const rmr_draw* d) {
+  cairo_t* cr = c->cr;
+
+  if (d->mask.bytes) return paint_masked(c, d);
+
+  switch (d->mode) {
+    case RMR_STROKE:
+      cairo_stroke(cr);
+      break;
+    case RMR_FILL_STROKE:
+      cairo_fill_preserve(cr);
+      color(cr, d->stroke_color);
+      cairo_stroke(cr);
+      break;
+    default:
+      cairo_fill(cr);
+      break;
+  }
+
+  return RMR_OK;
+}
+
+/* Cuts d's erasers out of the isolated group the command was drawn into,
+ * then paints the group onto the page with d's blend mode. */
+static void cut_erasers(drawing* c, const rmr_draw* d) {
+  cairo_t* cr = c->cr;
+  /* Restore the page matrix after masks, then remove earlier ink only. */
+  cairo_identity_matrix(cr);
+  setup(c);
+
+  if (d->mask.bytes) {
+    /* Not under the outline a grain mask is clipped to: where its edge
+     * covers c of a pixel the cut would take only c of the ink, and leave
+     * (1 - c) * c of a mark erased whole as a faint outline. Under its
+     * extents instead, whole device units: the cut reaches no further than
+     * the mask, so a PDF rasterizes the group over the area it did and
+     * what an eraser leaves is drawn as before. That raster is finer than
+     * a unit, so in a PDF an edge of the outline lying within one of its
+     * pixels of the extents keeps a fringe, a few percent at most; an
+     * unclipped cut would remove it and rasterize the rest anew. */
+    double x1, y1, x2, y2;
+    cairo_clip_extents(cr, &x1, &y1, &x2, &y2);
+    cairo_reset_clip(cr);
+    cairo_rectangle(cr, x1, y1, x2 - x1, y2 - y1);
+    cairo_clip(cr);
+  }
+
+  cairo_set_operator(cr, CAIRO_OPERATOR_DEST_OUT);
+  cairo_set_source_rgba(cr, 0, 0, 0, 1);
+
+  for (size_t i = 0; i < d->eraser_count; i++) {
+    path(cr, d->erasers[i]);
+    cairo_fill(cr);
+  }
+
+  cairo_pop_group_to_source(cr);
+  cairo_set_operator(cr, blend(d->blend));
+  cairo_paint(cr);
+}
+
+/* rmr_backend draw callback: dispatches one draw command to the image, PDF,
+ * text or path painter, inside a group of its own when erasers cut it. */
 static rmr_status draw(void* ctx, const rmr_draw* d) {
   drawing* c = ctx;
-
-  if (c->group != d->group) {
-    group_end(c);
-
-    if (d->group) {
-      cairo_push_group(c->cr);
-      c->group = d->group;
-      c->alpha = d->group_alpha;
-      c->blend = d->group_blend;
-    }
-  }
+  enter_group(c, d);
 
   if (d->mode == RMR_PDF && c->parts) return paint_pdf(c, d);
 
@@ -755,137 +916,24 @@ static rmr_status draw(void* ctx, const rmr_draw* d) {
   rmr_status s = RMR_OK;
   path(cr, d->path);
 
-  if (d->mode == RMR_IMAGE || d->mode == RMR_PDF) {
-    cairo_clip(cr);
-
-    if (d->mode == RMR_PDF)
-      s = paint_pdf(c, d);
-    else {
-      cairo_surface_t* image = nullptr;
-      s = image_surface(&d->image, &c->limits, &image);
-
-      if (s == RMR_OK) {
-        rmr_transform t = d->image.transform;
-        double w = cairo_image_surface_get_width(image),
-               h = cairo_image_surface_get_height(image);
-        cairo_matrix_t m = {t.a / w, t.b / w, t.c / h, t.d / h, t.tx, t.ty};
-        cairo_transform(cr, &m);
-        cairo_set_source_surface(cr, image, 0, 0);
-        cairo_paint_with_alpha(cr, d->color.alpha);
-        cairo_surface_destroy(image);
-      }
-    }
-
-  } else if (d->mode == RMR_TEXT) {
-    c->has_text = true;
-    rmr_linux_font_lock();
-    PangoLayout* p =
-        rmr_linux_label(cr, d->text.utf8, d->text.size, d->text.font_size);
-    cairo_move_to(
-        cr, d->text.origin.x,
-        d->text.origin.y - (double)pango_layout_get_baseline(p) / PANGO_SCALE);
-    pango_cairo_show_layout(cr, p);
-    g_object_unref(p);
-  } else if (d->mask.bytes) {
-    cairo_clip(cr);
-    size_t mw, mh;
-    s = dimensions((double)d->mask.width, (double)d->mask.height, &c->limits,
-                   &mw, &mh);
-
-    if (s == RMR_OK) {
-      cairo_surface_t* mask =
-          cairo_image_surface_create(CAIRO_FORMAT_A8, (int)mw, (int)mh);
-
-      if (cairo_surface_status(mask) != CAIRO_STATUS_SUCCESS)
-        s = RMR_ERR_OUT_OF_MEMORY;
-      else {
-        uint8_t* data = cairo_image_surface_get_data(mask);
-        size_t stride = (size_t)cairo_image_surface_get_stride(mask);
-
-        for (size_t y = 0; y < mh; y++)
-
-          for (size_t x = 0; x < mw; x++)
-            data[y * stride + x] =
-                (d->mask.bytes[y * d->mask.stride + x / 8] & (128u >> (x % 8)))
-                    ? 0
-                    : 255;
-
-        cairo_surface_mark_dirty(mask);
-        cairo_translate(cr, d->mask.box.x, d->mask.box.y);
-        cairo_scale(cr, d->mask.box.width / (double)mw,
-                    d->mask.box.height / (double)mh);
-        cairo_pattern_t* pat = cairo_pattern_create_for_surface(mask);
-        cairo_pattern_set_filter(pat, CAIRO_FILTER_NEAREST);
-        /* Translucent ink is masked opaque in a group painted at its alpha.
-         * Opaque ink is masked straight onto the page unless grain asks for
-         * the group too: a group repeats the clip inside it, and viewers
-         * antialias the edge twice, lighter than the Apple backend draws it.
-         */
-        bool layered =
-            c->parts && (d->color.alpha < 1 || c->grain == RMR_PDF_GRAIN_GROUP);
-
-        if (layered) {
-          cairo_push_group(cr);
-          cairo_set_source_rgba(cr, d->color.red, d->color.green, d->color.blue,
-                                1);
-        }
-
-        cairo_mask(cr, pat);
-        cairo_pattern_destroy(pat);
-
-        if (layered) {
-          cairo_pop_group_to_source(cr);
-          cairo_paint_with_alpha(cr, d->color.alpha);
-        }
-      }
-
-      cairo_surface_destroy(mask);
-    }
-
-  } else if (d->mode == RMR_STROKE)
-
-    cairo_stroke(cr);
-  else if (d->mode == RMR_FILL_STROKE) {
-    cairo_fill_preserve(cr);
-    color(cr, d->stroke_color);
-    cairo_stroke(cr);
-  } else
-    cairo_fill(cr);
-
-  if (isolate) {
-    /* Restore the page matrix after masks, then remove earlier ink only. */
-    cairo_identity_matrix(cr);
-    setup(c);
-
-    if (d->mask.bytes) {
-      /* Not under the outline a grain mask is clipped to: where its edge
-       * covers c of a pixel the cut would take only c of the ink, and leave
-       * (1 - c) * c of a mark erased whole as a faint outline. Under its
-       * extents instead, whole device units: the cut reaches no further than
-       * the mask, so a PDF rasterizes the group over the area it did and
-       * what an eraser leaves is drawn as before. That raster is finer than
-       * a unit, so in a PDF an edge of the outline lying within one of its
-       * pixels of the extents keeps a fringe, a few percent at most; an
-       * unclipped cut would remove it and rasterize the rest anew. */
-      double x1, y1, x2, y2;
-      cairo_clip_extents(cr, &x1, &y1, &x2, &y2);
-      cairo_reset_clip(cr);
-      cairo_rectangle(cr, x1, y1, x2 - x1, y2 - y1);
+  switch (d->mode) {
+    case RMR_PDF:
       cairo_clip(cr);
-    }
-
-    cairo_set_operator(cr, CAIRO_OPERATOR_DEST_OUT);
-    cairo_set_source_rgba(cr, 0, 0, 0, 1);
-
-    for (size_t i = 0; i < d->eraser_count; i++) {
-      path(cr, d->erasers[i]);
-      cairo_fill(cr);
-    }
-
-    cairo_pop_group_to_source(cr);
-    cairo_set_operator(cr, blend(d->blend));
-    cairo_paint(cr);
+      s = paint_pdf(c, d);
+      break;
+    case RMR_IMAGE:
+      cairo_clip(cr);
+      s = paint_image(c, d);
+      break;
+    case RMR_TEXT:
+      paint_text(c, d);
+      break;
+    default:
+      s = paint_path(c, d);
+      break;
   }
+
+  if (isolate) cut_erasers(c, d);
 
   cairo_restore(cr);
 

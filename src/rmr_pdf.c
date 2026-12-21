@@ -314,6 +314,162 @@ static bool unique_keys(job* j, node* d, size_t count) {
   return unique;
 }
 
+/* How one of parse's helpers ended: the object read, the bytes not a valid
+ * object (parse then reports it), or the job already stopped with its own
+ * status. */
+typedef enum { PARSE_OK, PARSE_BAD, PARSE_STOPPED } parse_step;
+
+/* Declared ahead of parse_container, which parses each member with it. */
+static node* parse(scan* s, unsigned depth);
+
+/* Reads the members of an array or dictionary n whose opening bracket has
+ * been consumed, up to and including its closing bracket. A dictionary needs
+ * name keys, an even member count and no duplicate key. */
+static parse_step parse_container(scan* s, node* n, unsigned depth) {
+  node** tail = &n->child;
+  size_t count = 0;
+
+  while (s->j->status == RMR_OK) {
+    ws(s);
+
+    if (s->pos >= s->size) return PARSE_BAD;
+
+    if (n->type == ARRAY && s->data[s->pos] == ']') {
+      s->pos++;
+      break;
+    }
+
+    if (n->type == DICT && s->size - s->pos >= 2 && s->data[s->pos] == '>' &&
+        s->data[s->pos + 1] == '>') {
+      if (count % 2) return PARSE_BAD;
+
+      s->pos += 2;
+
+      if (!unique_keys(s->j, n, count / 2))
+        return s->j->status != RMR_OK ? PARSE_STOPPED : PARSE_BAD;
+
+      break;
+    }
+
+    node* v = parse(s, depth + 1);
+
+    if (!v) return PARSE_STOPPED;
+
+    if (n->type == DICT && count % 2 == 0 && v->type != NAME) return PARSE_BAD;
+
+    *tail = v;
+    tail = &v->next;
+    count++;
+  }
+
+  return PARSE_OK;
+}
+
+/* Steps over a literal string whose opening parenthesis has been consumed:
+ * escapes and balanced parentheses, nested at most 64 deep. */
+static parse_step parse_string(scan* s) {
+  unsigned nesting = 1;
+
+  while (s->pos < s->size && nesting) {
+    uint8_t c = s->data[s->pos++];
+
+    if (c == '\\') {
+      if (s->pos == s->size) return PARSE_BAD;
+
+      s->pos++;
+    } else if (c == '(') {
+      if (nesting >= 64) return PARSE_BAD;
+
+      nesting++;
+    } else if (c == ')') {
+      nesting--;
+    }
+  }
+
+  return nesting ? PARSE_BAD : PARSE_OK;
+}
+
+/* Steps over a hex string whose opening angle bracket has been consumed: hex
+ * digits and white space up to the closing bracket. */
+static parse_step parse_hex(scan* s) {
+  while (s->pos < s->size && s->data[s->pos] != '>') {
+    uint8_t c = s->data[s->pos++];
+
+    if (!space(c) && hex(c) < 0) return PARSE_BAD;
+  }
+
+  if (s->pos == s->size) return PARSE_BAD;
+
+  s->pos++;
+  return PARSE_OK;
+}
+
+/* Reads the rest of a name that starts at start, checking that every #
+ * escape is followed by two hex digits. */
+static parse_step parse_name(scan* s, node* n, size_t start) {
+  n->type = NAME;
+
+  while (s->pos < s->size && !delim(s->data[s->pos])) s->pos++;
+
+  for (size_t i = start + 1; i < s->pos; i++) {
+    if (s->data[i] != '#') continue;
+
+    if (s->pos - i < 3 || hex(s->data[i + 1]) < 0 || hex(s->data[i + 2]) < 0)
+      return PARSE_BAD;
+
+    i += 2;
+  }
+
+  return PARSE_OK;
+}
+
+/* Reads a bare token that starts at start: an "n g R" reference, which
+ * becomes a REF node, or else null, true, false or a number, which stay raw
+ * scalars. */
+static parse_step parse_scalar(scan* s, node* n, size_t start) {
+  if (delim(s->data[start])) return PARSE_BAD;
+
+  while (s->pos < s->size && !delim(s->data[s->pos])) s->pos++;
+
+  size_t end = s->pos;
+  scan t = *s;
+  t.pos = start;
+  uint64_t a, b;
+
+  if (integer(&t, &a) && integer(&t, &b) && word(&t, "R")) {
+    if (a > UINT32_MAX || b > 65535) return PARSE_BAD;
+
+    n->type = REF;
+    n->number = (uint32_t)a;
+    n->generation = (uint32_t)b;
+    s->pos = t.pos;
+    return PARSE_OK;
+  }
+
+  bool valid = (end - start == 4 && !memcmp(n->raw, "null", 4)) ||
+               (end - start == 4 && !memcmp(n->raw, "true", 4)) ||
+               (end - start == 5 && !memcmp(n->raw, "false", 5));
+  size_t i = start;
+  bool digits = false, dot = false;
+
+  if (s->data[i] == '+' || s->data[i] == '-') i++;
+
+  for (; i < end; i++) {
+    uint8_t b0 = s->data[i];
+
+    if (b0 >= '0' && b0 <= '9') {
+      digits = true;
+    } else if (b0 == '.' && !dot) {
+      dot = true;
+    } else {
+      digits = false;
+      break;
+    }
+  }
+
+  return valid || digits ? PARSE_OK : PARSE_BAD;
+}
+
 /* Parses one direct object into arena nodes. Strings, numbers and keywords
  * stay raw scalars; "n g R" becomes a reference. Rejects duplicate
  * dictionary keys, malformed tokens and nesting of 64 levels. */
@@ -336,140 +492,36 @@ static node* parse(scan* s, unsigned depth) {
   size_t start = s->pos;
   uint8_t c = s->data[s->pos++];
   n->raw = s->data + start;
+  parse_step step;
 
-  if (c == '[' || (c == '<' && s->pos < s->size && s->data[s->pos] == '<')) {
-    n->type = c == '[' ? ARRAY : DICT;
-
-    if (n->type == DICT) s->pos++;
-
-    node** tail = &n->child;
-    size_t count = 0;
-
-    while (s->j->status == RMR_OK) {
-      ws(s);
-
-      if (s->pos >= s->size) goto bad;
-
-      if (n->type == ARRAY && s->data[s->pos] == ']') {
+  switch (c) {
+    case '[':
+      n->type = ARRAY;
+      step = parse_container(s, n, depth);
+      break;
+    case '(':
+      step = parse_string(s);
+      break;
+    case '<':
+      if (s->pos < s->size && s->data[s->pos] == '<') {
+        n->type = DICT;
         s->pos++;
-        break;
-      }
-
-      if (n->type == DICT && s->size - s->pos >= 2 && s->data[s->pos] == '>' &&
-          s->data[s->pos + 1] == '>') {
-        if (count % 2) goto bad;
-
-        s->pos += 2;
-
-        if (!unique_keys(s->j, n, count / 2)) {
-          if (s->j->status != RMR_OK) return nullptr;
-
-          goto bad;
-        }
-
-        break;
-      }
-
-      node* v = parse(s, depth + 1);
-
-      if (!v) return nullptr;
-
-      if (n->type == DICT && count % 2 == 0 && v->type != NAME) goto bad;
-
-      *tail = v;
-      tail = &v->next;
-      count++;
-    }
-
-  } else if (c == '(') {
-    unsigned nesting = 1;
-
-    while (s->pos < s->size && nesting) {
-      c = s->data[s->pos++];
-
-      if (c == '\\') {
-        if (s->pos == s->size) goto bad;
-
-        s->pos++;
-      } else if (c == '(') {
-        if (nesting >= 64) goto bad;
-
-        nesting++;
-      } else if (c == ')')
-
-        nesting--;
-    }
-
-    if (nesting) goto bad;
-
-  } else if (c == '<') {
-    while (s->pos < s->size && s->data[s->pos] != '>') {
-      c = s->data[s->pos++];
-
-      if (!space(c) && hex(c) < 0) goto bad;
-    }
-
-    if (s->pos == s->size) goto bad;
-
-    s->pos++;
-  } else {
-    if (c == '/')
-      n->type = NAME;
-    else if (delim(c))
-      goto bad;
-
-    while (s->pos < s->size && !delim(s->data[s->pos])) s->pos++;
-
-    if (n->type == NAME) {
-      for (size_t i = start + 1; i < s->pos; i++)
-
-        if (s->data[i] == '#') {
-          if (s->pos - i < 3 || hex(s->data[i + 1]) < 0 ||
-              hex(s->data[i + 2]) < 0)
-            goto bad;
-
-          i += 2;
-        }
-
-    } else {
-      size_t end = s->pos;
-      scan t = *s;
-      t.pos = start;
-      uint64_t a, b;
-
-      if (integer(&t, &a) && integer(&t, &b) && word(&t, "R")) {
-        if (a > UINT32_MAX || b > 65535) goto bad;
-
-        n->type = REF;
-        n->number = (uint32_t)a;
-        n->generation = (uint32_t)b;
-        s->pos = t.pos;
+        step = parse_container(s, n, depth);
       } else {
-        bool valid = (end - start == 4 && !memcmp(n->raw, "null", 4)) ||
-                     (end - start == 4 && !memcmp(n->raw, "true", 4)) ||
-                     (end - start == 5 && !memcmp(n->raw, "false", 5));
-        size_t i = start;
-        bool digits = false, dot = false;
-
-        if (s->data[i] == '+' || s->data[i] == '-') i++;
-
-        for (; i < end; i++) {
-          uint8_t b0 = s->data[i];
-
-          if (b0 >= '0' && b0 <= '9')
-            digits = true;
-          else if (b0 == '.' && !dot)
-            dot = true;
-          else {
-            digits = false;
-            break;
-          }
-        }
-
-        if (!valid && !digits) goto bad;
+        step = parse_hex(s);
       }
-    }
+
+      break;
+    case '/':
+      step = parse_name(s, n, start);
+      break;
+    default:
+      step = parse_scalar(s, n, start);
+      break;
   }
+
+  if (step == PARSE_STOPPED) return nullptr;
+  if (step == PARSE_BAD) goto bad;
 
   n->length = s->pos - start;
   return n;
@@ -1225,6 +1277,121 @@ bad:
   return nullptr;
 }
 
+/* Reads the rows of a classic cross-reference table, from just past its
+ * "xref" keyword up to and including "trailer", counting them in *used and,
+ * when fill is set, storing them as entries of the given revision. */
+static parse_step table_section(file* f, scan* s, bool fill, size_t* used,
+                                size_t revision) {
+  while (!word(s, "trailer")) {
+    if (!tick(f->j)) return PARSE_STOPPED;
+
+    uint64_t first, count;
+
+    if (!integer(s, &first) || !integer(s, &count) || first > UINT32_MAX ||
+        count > UINT32_MAX - first)
+      return PARSE_BAD;
+
+    if (count > f->j->limits.maximum_elements) {
+      stop(f->j, RMR_ERR_LIMIT, "PDF xref entry limit");
+      return PARSE_STOPPED;
+    }
+
+    for (uint64_t i = 0; i < count; i++) {
+      uint64_t at, gen;
+
+      if (!tick(f->j)) return PARSE_STOPPED;
+      if (!integer(s, &at) || !integer(s, &gen) || gen > 65535)
+        return PARSE_BAD;
+
+      bool live = word(s, "n");
+
+      if (!live && !word(s, "f")) return PARSE_BAD;
+
+      /* Quartz writes an in-use row at offset 0 for an object number it
+       * never emits. The row is kept as an absent object: harmless while
+       * unreferenced, an error once anything resolves it. */
+      if (live && ((at == 0 && gen != 0) || at >= f->size || first + i == 0))
+        return PARSE_BAD;
+      if (*used == SIZE_MAX) return PARSE_BAD;
+
+      if (fill) {
+        if (*used >= f->count) return PARSE_BAD;
+
+        f->entries[*used] = (entry){.number = (uint32_t)(first + i),
+                                    .generation = (uint32_t)gen,
+                                    .offset = (size_t)at,
+                                    .live = live,
+                                    .table = true,
+                                    .revision = revision};
+      }
+
+      (*used)++;
+    }
+  }
+
+  return PARSE_OK;
+}
+
+/* Checks a section's trailer d at offset: refuses encryption and, for a
+ * classic table, reads the cross-reference stream a /XRefStm names as part
+ * of the same revision. */
+static parse_step check_trailer(file* f, node* d, bool classic, size_t offset,
+                                bool fill, size_t* used, size_t revision) {
+  if (get(d, "Encrypt")) {
+    stop(f->j, RMR_ERR_UNSUPPORTED, "encrypted PDF");
+    return PARSE_STOPPED;
+  }
+
+  if (!classic || !get(d, "XRefStm")) return PARSE_OK;
+
+  f->xref_streams = true;
+  uint64_t hybrid;
+
+  if (!uint_value(get(d, "XRefStm"), &hybrid) || !hybrid || hybrid >= f->size ||
+      hybrid == offset)
+    return PARSE_BAD;
+
+  /* Companion rows share this revision; open_file prefers the table. */
+  node* extra = stream_section(f, (size_t)hybrid, fill, used, revision);
+
+  if (!extra) return PARSE_STOPPED;
+
+  if (get(extra, "Encrypt")) {
+    stop(f->j, RMR_ERR_UNSUPPORTED, "encrypted PDF");
+    return PARSE_STOPPED;
+  }
+
+  return PARSE_OK;
+}
+
+/* Keeps the newest trailer as f's, carrying /Root, /Info and /ID over from
+ * an older revision's trailer d when the newer ones lack them. False when
+ * the copied keys cannot be allocated. */
+static bool merge_trailer(file* f, node* d) {
+  if (!f->trailer) {
+    f->trailer = d;
+    return true;
+  }
+
+  for (node* k = d->child; k; k = k->next->next) {
+    if ((named(k, "Root") && !get(f->trailer, "Root")) ||
+        (named(k, "Info") && !get(f->trailer, "Info")) ||
+        (named(k, "ID") && !get(f->trailer, "ID"))) {
+      node *key = take(f->j, sizeof *key), *value = take(f->j, sizeof *value);
+
+      if (!key || !value) return false;
+
+      *key = *k;
+      *value = *k->next;
+      value->next = f->trailer->child;
+      key->next = value;
+      f->trailer->child = key;
+    }
+  }
+
+  return true;
+}
+
 /* Build xrefs in two passes. No allocation proportional to a hostile /Size. */
 static bool sections(file* f, bool fill) {
   size_t offset = f->last, used = 0, iterations = 0;
@@ -1236,119 +1403,35 @@ static bool sections(file* f, bool fill) {
       break;
     }
 
-    for (size_t i = 0; i + 1 < iterations; i++)
-
+    for (size_t i = 0; i + 1 < iterations; i++) {
       if (visited[i] == offset) goto bad;
+    }
 
     visited[iterations - 1] = offset;
 
     scan s = {f->j, f->bytes, f->size, offset};
     node* d = nullptr;
     bool classic = word(&s, "xref");
+    parse_step step;
 
-    if (!classic) {
+    if (classic) {
+      step = table_section(f, &s, fill, &used, iterations);
+
+      if (step == PARSE_OK) d = parse(&s, 0);
+    } else {
       f->xref_streams = true;
       d = stream_section(f, offset, fill, &used, iterations);
-
-      if (!d) return false;
+      step = d ? PARSE_OK : PARSE_STOPPED;
     }
 
-    while (classic && !word(&s, "trailer")) {
-      if (!tick(f->j)) return false;
+    if (step == PARSE_STOPPED) return false;
+    if (step == PARSE_BAD || !d || d->type != DICT) goto bad;
 
-      uint64_t first, count;
+    step = check_trailer(f, d, classic, offset, fill, &used, iterations);
 
-      if (!integer(&s, &first) || !integer(&s, &count) || first > UINT32_MAX ||
-          count > UINT32_MAX - first)
-        goto bad;
-
-      if (count > f->j->limits.maximum_elements) {
-        stop(f->j, RMR_ERR_LIMIT, "PDF xref entry limit");
-        return false;
-      }
-
-      for (uint64_t i = 0; i < count; i++) {
-        uint64_t at, gen;
-
-        if (!tick(f->j)) return false;
-        if (!integer(&s, &at) || !integer(&s, &gen) || gen > 65535) goto bad;
-
-        bool live = word(&s, "n");
-
-        if (!live && !word(&s, "f")) goto bad;
-
-        /* Quartz writes an in-use row at offset 0 for an object number it
-         * never emits. The row is kept as an absent object: harmless while
-         * unreferenced, an error once anything resolves it. */
-        if (live && ((at == 0 && gen != 0) || at >= f->size || first + i == 0))
-          goto bad;
-        if (used == SIZE_MAX) goto bad;
-
-        if (fill) {
-          if (used >= f->count) goto bad;
-
-          f->entries[used] = (entry){.number = (uint32_t)(first + i),
-                                     .generation = (uint32_t)gen,
-                                     .offset = (size_t)at,
-                                     .live = live,
-                                     .table = true,
-                                     .revision = iterations};
-        }
-
-        used++;
-      }
-    }
-
-    if (classic) d = parse(&s, 0);
-    if (!d || d->type != DICT) goto bad;
-
-    if (get(d, "Encrypt")) {
-      stop(f->j, RMR_ERR_UNSUPPORTED, "encrypted PDF");
-      return false;
-    }
-
-    if (classic && get(d, "XRefStm")) {
-      f->xref_streams = true;
-      uint64_t hybrid;
-
-      if (!uint_value(get(d, "XRefStm"), &hybrid) || !hybrid ||
-          hybrid >= f->size || hybrid == offset)
-        goto bad;
-
-      /* Companion rows share this revision; open_file prefers the table. */
-      node* extra = stream_section(f, (size_t)hybrid, fill, &used, iterations);
-
-      if (!extra) return false;
-
-      if (get(extra, "Encrypt")) {
-        stop(f->j, RMR_ERR_UNSUPPORTED, "encrypted PDF");
-        return false;
-      }
-    }
-
-    if (fill) {
-      if (!f->trailer)
-        f->trailer = d;
-      else { /* Carry missing trailer values from earlier revisions. */
-
-        for (node* k = d->child; k; k = k->next->next)
-
-          if ((named(k, "Root") && !get(f->trailer, "Root")) ||
-              (named(k, "Info") && !get(f->trailer, "Info")) ||
-              (named(k, "ID") && !get(f->trailer, "ID"))) {
-            node *key = take(f->j, sizeof *key),
-
-                 *value = take(f->j, sizeof *value);
-            if (!key || !value) return false;
-
-            *key = *k;
-            *value = *k->next;
-            value->next = f->trailer->child;
-            key->next = value;
-            f->trailer->child = key;
-          }
-      }
-    }
+    if (step == PARSE_STOPPED) return false;
+    if (step == PARSE_BAD) goto bad;
+    if (fill && !merge_trailer(f, d)) return false;
 
     uint64_t prev;
     node* p = get(d, "Prev");
@@ -2463,15 +2546,13 @@ static bool geometry(file* f, const page* p, rmr_pdf_page_geometry* out) {
   return true;
 }
 
-/* Reads the geometry of up to capacity pages of a source PDF and reports the
- * total page count. */
-rmr_status rmr_pdf_pages(const uint8_t* source, size_t size,
-                         const rmr_limits* given, rmr_pdf_page_geometry* pages,
-                         size_t capacity, size_t* count, rmr_error* error) {
-  if (!source || !size || !count || (capacity && !pages))
-    return rmr_fail(error, RMR_ERR_INVALID_ARGUMENT, 0,
-                    "missing PDF page input");
-
+/* Parses source once, checks the geometry of every page and writes that of
+ * pages first to first + capacity - 1 to pages, then reports the total page
+ * count. */
+static rmr_status inspect_pages(const uint8_t* source, size_t size,
+                                const rmr_limits* given, size_t first,
+                                rmr_pdf_page_geometry* pages, size_t capacity,
+                                size_t* count, rmr_error* error) {
   job j = {.limits = given ? *given : rmr_limits_default()};
   file f;
 
@@ -2483,8 +2564,8 @@ rmr_status rmr_pdf_pages(const uint8_t* source, size_t size,
 
       if (!geometry(&f, p, &g))
         stop(&j, RMR_ERR_INVALID_ARGUMENT, "invalid PDF page box or rotation");
-      else if (i < capacity)
-        pages[i] = g;
+      else if (i >= first && i - first < capacity)
+        pages[i - first] = g;
     }
 
     if (j.status == RMR_OK) *count = f.page_count;
@@ -2495,6 +2576,31 @@ rmr_status rmr_pdf_pages(const uint8_t* source, size_t size,
              ? RMR_OK
              : rmr_fail(error, j.status, 0,
                         j.reason ? j.reason : "PDF inspection failed");
+}
+
+/* Reads the geometry of up to capacity pages of a source PDF and reports the
+ * total page count. */
+rmr_status rmr_pdf_pages(const uint8_t* source, size_t size,
+                         const rmr_limits* given, rmr_pdf_page_geometry* pages,
+                         size_t capacity, size_t* count, rmr_error* error) {
+  if (!source || !size || !count || (capacity && !pages))
+    return rmr_fail(error, RMR_ERR_INVALID_ARGUMENT, 0,
+                    "missing PDF page input");
+
+  return inspect_pages(source, size, given, 0, pages, capacity, count, error);
+}
+
+/* Reads the geometry of page index of a source PDF into out, when it has
+ * that page, and reports the total page count. */
+rmr_status rmr_pdf_page_at(const uint8_t* source, size_t size,
+                           const rmr_limits* given, size_t index,
+                           rmr_pdf_page_geometry* out, size_t* count,
+                           rmr_error* error) {
+  if (!source || !size || !count || !out)
+    return rmr_fail(error, RMR_ERR_INVALID_ARGUMENT, 0,
+                    "missing PDF page input");
+
+  return inspect_pages(source, size, given, index, out, 1, count, error);
 }
 
 /* A hash set of resolved outline dictionaries. Including the /Outlines

@@ -5,6 +5,7 @@
 #include <glib.h>
 #include <limits.h>
 
+#include "../../src/rmr_pdf_edit.h"
 #include "rmr_linux_internal.h"
 
 /* PDFium is process-global and not thread safe. All entry points are
@@ -217,10 +218,5 @@ rmr_transform rmr_pdfium_raw_transform(FPDF_PAGE page, rmr_transform t) {
       break;
   }
 
-  return (rmr_transform){t.a * inverse.a + t.c * inverse.b,
-                         t.b * inverse.a + t.d * inverse.b,
-                         t.a * inverse.c + t.c * inverse.d,
-                         t.b * inverse.c + t.d * inverse.d,
-                         t.a * inverse.tx + t.c * inverse.ty + t.tx,
-                         t.b * inverse.tx + t.d * inverse.ty + t.ty};
+  return rmr_transform_concat(inverse, t);
 }

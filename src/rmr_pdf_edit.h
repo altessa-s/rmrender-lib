@@ -234,4 +234,16 @@ RMR_API rmr_status rmr_pdf_builder_finish(rmr_pdf_builder* builder,
                                           size_t outline_count, rmr_buffer* out,
                                           rmr_error* error);
 
+/* The affine transform that applies a and then b. Shared by the backends,
+ * which compose page, image and sheet transforms with it. */
+RMR_API rmr_transform rmr_transform_concat(rmr_transform a, rmr_transform b);
+
+/* rmr_pdf_pages for one page: parses source once under the limits, checks
+ * every page's geometry as rmr_pdf_pages does, reports the page count and,
+ * when index is below it, writes that page's geometry to page. */
+RMR_API rmr_status rmr_pdf_page_at(const uint8_t* source, size_t size,
+                                   const rmr_limits* limits, size_t index,
+                                   rmr_pdf_page_geometry* page, size_t* count,
+                                   rmr_error* error);
+
 #endif
