@@ -2,35 +2,42 @@
  * Use of this source code is governed by an MIT-style license that can be
  * found in the LICENSE file. */
 
-#include "rmr_typography_internal.h"
+/* Page plans, bounds and SVG with typed text, shared by the Apple and Cairo
+ * text libraries. Each one compiles this file with its own
+ * rmr_text_platform.h on the include path, which names the backend's entry
+ * points. */
 
-/* Shared implementation behind page_plan, page_ink_plan and page_bounds,
- * building ink/writing above template/image backgrounds, or just measuring
- * their combined bounds when measured is given. outlines draws typed text as
- * glyph outline fills instead of an embedded text PDF. */
+#include "rmr_text_platform.h"
+
+/* Builds a page's render plan, or, when out is null, only measures its
+ * content bounds; shared by the entry points below. outlines draws typed
+ * text as glyph outline fills instead of an embedded text PDF. */
 static rmr_status page_build(const rm_page* page, rmr_point canvas,
                              rmr_ink_edge edge, double margin,
                              const rmr_page_resources* given_resources,
-                             const rmr_apple_fonts* fonts,
+                             const RMR_TEXT_NATIVE(fonts) * fonts,
                              const rmr_limits* given, bool ink_only,
                              bool outlines, rmr_rect* measured, rmr_plan** out,
                              rmr_error* e) {
   if (!page || (!out && !measured) || !isfinite(canvas.x) ||
       !isfinite(canvas.y) || canvas.x <= 0 || canvas.y <= 0 ||
       canvas.x > 100000 || canvas.y > 100000)
-    return rmr_apple_text_error(e, RMR_ERR_INVALID_ARGUMENT,
-                                "invalid page input");
+    return RMR_TEXT_FAIL(e, RMR_ERR_INVALID_ARGUMENT, "invalid page input");
 
   rmr_limits limits = given ? *given : rmr_limits_default(), remaining = limits;
   rmr_page_resources resources =
       given_resources ? *given_resources : (rmr_page_resources){0};
-  rmr_unit_raster raster = rmr_apple_unit_raster();
-  rmr_text_provider template_text = rmr_apple_text_provider();
+  rmr_text_provider template_text = RMR_TEXT_NATIVE(text_provider)();
+#ifdef RMR_TEXT_UNIT_RASTER
+  /* The backend's own unit raster, unless the caller gives one. */
+  rmr_unit_raster raster = RMR_TEXT_UNIT_RASTER();
 
   if (!resources.raster) resources.raster = &raster;
+#endif
+
   if (!resources.text) resources.text = &template_text;
 
-  rmr_apple_layout* layout = nullptr;
+  RMR_TEXT_NATIVE(layout)* layout = nullptr;
   rmr_placed_scene* placed = nullptr;
   rmr_plan *text = nullptr, *highlights = nullptr, *ink = nullptr,
            *foreground = nullptr, *result = nullptr;
@@ -42,19 +49,21 @@ static rmr_status page_build(const rm_page* page, rmr_point canvas,
 
   if (page->has_text) {
     if (!fonts)
-      return rmr_apple_text_error(e, RMR_ERR_UNSUPPORTED,
-                                  "document font provider required");
+      return RMR_TEXT_FAIL(e, RMR_ERR_UNSUPPORTED,
+                           "document font provider required");
 
-    s = rmr_apple_layout_create(&page->text, canvas.x, fonts, &remaining,
-                                &layout, e);
+    s = RMR_TEXT_NATIVE(layout_create)(&page->text, canvas.x, fonts, &remaining,
+                                       &layout, e);
 
     if (s != RMR_OK) goto done;
 
-    remaining.maximum_plan_bytes -= rmr_apple_layout_bytes(layout);
+    remaining.maximum_plan_bytes -= RMR_TEXT_NATIVE(layout_bytes)(layout);
+
     anchor_context =
-        (rmr_anchor_context){rmr_apple_layout_anchors(layout), &limits};
+        (rmr_anchor_context){RMR_TEXT_NATIVE(layout_anchors)(layout), &limits};
     provider = rmr_lines_layout_anchor_provider(&anchor_context);
-    has_extent = rmr_apple_layout_bottom(layout, &extent.bottom);
+
+    has_extent = RMR_TEXT_NATIVE(layout_bottom)(layout, &extent.bottom);
     extent.origin_x = page->text.origin_x;
     extent.origin_y = page->text.origin_y;
     extent.has_column_width = page->text.has_column_width;
@@ -68,6 +77,7 @@ static rmr_status page_build(const rm_page* page, rmr_point canvas,
   if (s != RMR_OK) goto done;
 
   remaining.maximum_plan_bytes -= rmr_placed_scene_bytes(placed);
+
   rm_page resolved = *page;
   resolved.strokes = rmr_placed_scene_strokes(placed);
   resolved.images = rmr_placed_scene_images(placed);
@@ -80,7 +90,6 @@ static rmr_status page_build(const rm_page* page, rmr_point canvas,
                                          &remaining, &viewport, e);
 
   if (s != RMR_OK) goto done;
-
   if (measured) *measured = viewport;
   if (!out) goto done;
 
@@ -93,10 +102,10 @@ static rmr_status page_build(const rm_page* page, rmr_point canvas,
   }
 
   if (layout) {
-    s = outlines
-            ? rmr_apple_layout_outline_plan(layout, viewport, &remaining, &text,
-                                            e)
-            : rmr_apple_layout_plan(layout, viewport, &remaining, &text, e);
+    s = outlines ? RMR_TEXT_NATIVE(layout_outline_plan)(layout, viewport,
+                                                        &remaining, &text, e)
+                 : RMR_TEXT_NATIVE(layout_plan)(layout, viewport, &remaining,
+                                                &text, e);
 
     if (s != RMR_OK) goto done;
 
@@ -132,25 +141,22 @@ static rmr_status page_build(const rm_page* page, rmr_point canvas,
   ink = nullptr;
   rmr_placed_scene_free(placed);
   placed = nullptr;
-  rmr_apple_layout_free(layout);
+  RMR_TEXT_NATIVE(layout_free)(layout);
   layout = nullptr;
 
   remaining = limits;
   remaining.maximum_plan_bytes -= rmr_plan_bytes(foreground);
-
   const rmr_template* model = nullptr;
 
   if (page->background_visible && page->has_template_name &&
       page->template_name.length) {
     if (!page->template_name.bytes) {
-      s = rmr_apple_text_error(e, RMR_ERR_INVALID_ARGUMENT,
-                               "missing template name");
+      s = RMR_TEXT_FAIL(e, RMR_ERR_INVALID_ARGUMENT, "missing template name");
       goto done;
     }
 
     if (!resources.template) {
-      s = rmr_apple_text_error(e, RMR_ERR_UNSUPPORTED,
-                               "template resolver required");
+      s = RMR_TEXT_FAIL(e, RMR_ERR_UNSUPPORTED, "template resolver required");
       goto done;
     }
 
@@ -158,7 +164,7 @@ static rmr_status page_build(const rm_page* page, rmr_point canvas,
                            &model);
 
     if (s != RMR_OK) {
-      rmr_apple_text_error(e, s, "template resolver failed");
+      RMR_TEXT_FAIL(e, s, "template resolver failed");
       goto done;
     }
   }
@@ -178,7 +184,7 @@ static rmr_status page_build(const rm_page* page, rmr_point canvas,
   }
 
 done:
-  rmr_apple_layout_free(layout);
+  RMR_TEXT_NATIVE(layout_free)(layout);
   rmr_placed_scene_free(placed);
   rmr_plan_free(text);
   rmr_plan_free(highlights);
@@ -193,37 +199,37 @@ done:
   return s;
 }
 
-/* Builds the plan of a page with its text and strokes on the Apple backend. */
-rmr_status rmr_apple_page_plan(const rm_page* page, rmr_point canvas,
-                               rmr_ink_edge edge, double margin,
-                               const rmr_page_resources* resources,
-                               const rmr_apple_fonts* fonts,
-                               const rmr_limits* limits, rmr_plan** out,
-                               rmr_error* error) {
+/* Builds the plan of a page with its text and strokes on this backend. */
+rmr_status RMR_TEXT_NATIVE(page_plan)(const rm_page* page, rmr_point canvas,
+                                      rmr_ink_edge edge, double margin,
+                                      const rmr_page_resources* resources,
+                                      const RMR_TEXT_NATIVE(fonts) * fonts,
+                                      const rmr_limits* limits, rmr_plan** out,
+                                      rmr_error* error) {
   return page_build(page, canvas, edge, margin, resources, fonts, limits, false,
                     false, nullptr, out, error);
 }
 
-/* Builds the plan of a page's ink only, without its text, on the Apple backend.
+/* Builds the plan of a page's ink only, without its text, on this backend.
  */
-rmr_status rmr_apple_page_ink_plan(const rm_page* page, rmr_point canvas,
-                                   rmr_ink_edge edge, double margin,
-                                   const rmr_apple_fonts* fonts,
-                                   const rmr_limits* limits, rmr_plan** out,
-                                   rmr_error* error) {
+rmr_status RMR_TEXT_NATIVE(page_ink_plan)(const rm_page* page, rmr_point canvas,
+                                          rmr_ink_edge edge, double margin,
+                                          const RMR_TEXT_NATIVE(fonts) * fonts,
+                                          const rmr_limits* limits,
+                                          rmr_plan** out, rmr_error* error) {
   return page_build(page, canvas, edge, margin, nullptr, fonts, limits, true,
                     false, nullptr, out, error);
 }
 
-/* Measures the bounds of a page with its text on the Apple backend. */
-rmr_status rmr_apple_page_bounds(const rm_page* page, rmr_point canvas,
-                                 rmr_ink_edge edge, double margin,
-                                 const rmr_apple_fonts* fonts,
-                                 const rmr_limits* limits, rmr_rect* out,
-                                 rmr_error* error) {
+/* Measures the bounds of a page with its text on this backend. */
+rmr_status RMR_TEXT_NATIVE(page_bounds)(const rm_page* page, rmr_point canvas,
+                                        rmr_ink_edge edge, double margin,
+                                        const RMR_TEXT_NATIVE(fonts) * fonts,
+                                        const rmr_limits* limits, rmr_rect* out,
+                                        rmr_error* error) {
   if (!out)
-    return rmr_apple_text_error(error, RMR_ERR_INVALID_ARGUMENT,
-                                "missing bounds output");
+    return RMR_TEXT_FAIL(error, RMR_ERR_INVALID_ARGUMENT,
+                         "missing bounds output");
 
   rmr_rect result;
   rmr_status status = page_build(page, canvas, edge, margin, nullptr, fonts,
@@ -234,28 +240,23 @@ rmr_status rmr_apple_page_bounds(const rm_page* page, rmr_point canvas,
   return status;
 }
 
-/* Builds the outline plan of a page with its text on the Apple backend. */
-rmr_status rmr_apple_page_outline_plan(const rm_page* page, rmr_point canvas,
-                                       rmr_ink_edge edge, double margin,
-                                       const rmr_page_resources* resources,
-                                       const rmr_apple_fonts* fonts,
-                                       const rmr_limits* limits, rmr_plan** out,
-                                       rmr_error* error) {
+/* Builds the outline plan of a page with its text on this backend. */
+rmr_status RMR_TEXT_NATIVE(page_outline_plan)(
+    const rm_page* page, rmr_point canvas, rmr_ink_edge edge, double margin,
+    const rmr_page_resources* resources, const RMR_TEXT_NATIVE(fonts) * fonts,
+    const rmr_limits* limits, rmr_plan** out, rmr_error* error) {
   return page_build(page, canvas, edge, margin, resources, fonts, limits, false,
                     true, nullptr, out, error);
 }
 
-/* Renders a page with its text to SVG on the Apple backend. */
-rmr_status rmr_apple_page_svg(const rm_page* page, rmr_point canvas,
-                              rmr_ink_edge edge, double margin,
-                              const rmr_page_resources* resources,
-                              const rmr_apple_fonts* fonts, rmr_paper paper,
-                              double raster_dpi, const rmr_limits* limits,
-                              rmr_cancel_fn cancel, void* context,
-                              rmr_buffer* out, rmr_error* error) {
+/* Renders a page with its text to SVG on this backend. */
+rmr_status RMR_TEXT_NATIVE(page_svg)(
+    const rm_page* page, rmr_point canvas, rmr_ink_edge edge, double margin,
+    const rmr_page_resources* resources, const RMR_TEXT_NATIVE(fonts) * fonts,
+    rmr_paper paper, double raster_dpi, const rmr_limits* limits,
+    rmr_cancel_fn cancel, void* context, rmr_buffer* out, rmr_error* error) {
   if (!out)
-    return rmr_apple_text_error(error, RMR_ERR_INVALID_ARGUMENT,
-                                "missing SVG output");
+    return RMR_TEXT_FAIL(error, RMR_ERR_INVALID_ARGUMENT, "missing SVG output");
 
   rmr_plan* plan = nullptr;
   rmr_status s = page_build(page, canvas, edge, margin, resources, fonts,
@@ -271,8 +272,8 @@ rmr_status rmr_apple_page_svg(const rm_page* page, rmr_point canvas,
   const rmr_plan* plans[] = {plan};
 
   if (s == RMR_OK)
-    s = rmr_apple_svg(plans, &sheet, 1, raster_dpi, limits, cancel, context,
-                      &pages, error);
+    s = RMR_TEXT_NATIVE(svg)(plans, &sheet, 1, raster_dpi, limits, cancel,
+                             context, &pages, error);
 
   rmr_plan_free(plan);
 

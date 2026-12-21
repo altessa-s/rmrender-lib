@@ -6,8 +6,8 @@ with `RMRENDER_BUILD_APPLE`.
 
 CMake targets `RMRender::cairo`, `cairo_text`, `cairo_document` and `cairo_marks`
 are aliases of the `linux` targets, including in an installed SDK. Public headers
-and C symbols keep their `linux` names. `RMRENDER_BUILD_LINUX` is an equivalent
-legacy option.
+and C symbols keep their `linux` names. `RMRENDER_BUILD_LINUX` is a deprecated
+alias of `RMRENDER_BUILD_CAIRO`.
 
 On macOS install Cairo, Pango, Fontconfig, HarfBuzz and GdkPixbuf with pkg-config
 metadata. Use `scripts/fetch-pdfium.py --platform mac-arm64 --output /path/to/pdfium`

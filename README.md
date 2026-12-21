@@ -68,7 +68,7 @@ cmake --install build --prefix "$PWD/stage"
 | `RMRENDER_LTO` | `ON` | Link-time optimization for optimized shared builds |
 | `RMRENDER_BUILD_APPLE` | on with an Apple SDK | Build the CoreGraphics/CoreText backend |
 | `RMRENDER_BUILD_CAIRO` | `OFF` | Build the Cairo/Pango/PDFium backend on Linux, macOS or Windows (needs `RMRENDER_BUILD_APPLE=OFF`) |
-| `RMRENDER_BUILD_LINUX` | `OFF` | Same as `RMRENDER_BUILD_CAIRO` |
+| `RMRENDER_BUILD_LINUX` | `OFF` | Deprecated alias of `RMRENDER_BUILD_CAIRO` |
 | `RMRENDER_BUILD_RMLINES` | `OFF` | Build the RMLines adapter |
 | `RMRENDER_BUILD_RMDOC` | `OFF` | Build the RMDoc adapter (needs RMLines) |
 | `RMRENDER_BUILD_RMMARKS` | `OFF` | Build the RMMarks adapter (needs RMLines and a backend) |

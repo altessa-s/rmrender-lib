@@ -2,14 +2,18 @@
  * Use of this source code is governed by an MIT-style license that can be
  * found in the LICENSE file. */
 
+/* Document export, shared by the Apple and Cairo document libraries. Each one
+ * compiles this file with its own rmr_text_platform.h on the include path,
+ * which names the backend's entry points. */
+
 #include <rmlines/parser.h>
-#include <rmrender/linux_document.h>
 #include <stdio.h>
 
 #include "../common/rmr_pdf_options.h"
 #include "../common/rmr_pdf_output.h"
 #include "rmr_pdf_platform.h"
-#include "rmr_typography_internal.h"
+#include "rmr_text_platform.h"
+#include RMR_TEXT_DOCUMENT_HEADER
 
 /* How the PDF output relates to a source PDF: fresh, preserved or recomposed.
  */
@@ -32,13 +36,13 @@ static rmr_status page_svg(const rmr_pdf_page* page, rmr_asset_view pdf,
   rmr_limits remaining = *limits;
 
   if (marks + 1 > remaining.maximum_plan_bytes / sizeof(rmr_draw))
-    return rmr_linux_error(e, RMR_ERR_LIMIT, "SVG page scratch limit");
+    return RMR_TEXT_FAIL(e, RMR_ERR_LIMIT, "SVG page scratch limit");
 
   rmr_draw* draws = calloc(marks + 1, sizeof *draws);
 
   if (!draws)
-    return rmr_linux_error(e, RMR_ERR_OUT_OF_MEMORY,
-                           "SVG page allocation failed");
+    return RMR_TEXT_FAIL(e, RMR_ERR_OUT_OF_MEMORY,
+                         "SVG page allocation failed");
 
   remaining.maximum_plan_bytes -= (marks + 1) * sizeof *draws;
 
@@ -73,8 +77,8 @@ static rmr_status page_svg(const rmr_pdf_page* page, rmr_asset_view pdf,
   remaining.maximum_pdf_bytes -= used;
   rmr_svg_pages pages = {0};
   const rmr_plan* plans[] = {plan};
-  s = rmr_linux_svg(plans, &page->sheet, 1, raster_dpi, &remaining, cancel,
-                    context, &pages, e);
+  s = RMR_TEXT_NATIVE(svg)(plans, &page->sheet, 1, raster_dpi, &remaining,
+                           cancel, context, &pages, e);
   rmr_plan_free(plan);
 
   if (s != RMR_OK) return s;
@@ -99,7 +103,7 @@ typedef struct {
 static rmr_status page_marks(const rm_page* parsed, bool source, bool outlines,
                              rmr_point size,
                              const rmr_page_resources* resources,
-                             const rmr_linux_fonts* fonts,
+                             const RMR_TEXT_NATIVE(fonts) * fonts,
                              const rmr_limits* limits, rmr_rect* viewport,
                              rmr_plan** out, rmr_error* e) {
   rm_page page = parsed ? *parsed
@@ -112,10 +116,11 @@ static rmr_status page_marks(const rm_page* parsed, bool source, bool outlines,
   double margin = source ? 5 * 72 / 25.4 / RMR_POINTS_PER_UNIT : 0;
 
   if (!out)
-    return rmr_linux_page_bounds(&page, size, edge, margin, fonts, limits,
-                                 viewport, e);
+    return RMR_TEXT_NATIVE(page_bounds)(&page, size, edge, margin, fonts,
+                                        limits, viewport, e);
 
-  return (outlines ? rmr_linux_page_outline_plan : rmr_linux_page_plan)(
+  return (outlines ? RMR_TEXT_NATIVE(page_outline_plan)
+                   : RMR_TEXT_NATIVE(page_plan))(
       &page, size, edge, margin, resources, fonts, limits, out, e);
 }
 
@@ -124,14 +129,14 @@ static rmr_status page_marks(const rm_page* parsed, bool source, bool outlines,
  * its own viewport. outlines sets the label's text as glyph outlines, as the
  * SVG pages set typed text. */
 static rmr_status with_label(rmr_point size, bool outlines,
-                             const rmr_linux_fonts* fonts,
+                             const RMR_TEXT_NATIVE(fonts) * fonts,
                              const rmr_limits* limits, rmr_plan** plan,
                              rmr_error* e) {
   rmr_rect viewport = rmr_plan_viewport(*plan);
   rmr_plan *label = nullptr, *both = nullptr;
-  rmr_status s =
-      rmr_linux_unreadable_plan((rmr_rect){-size.x / 2, 0, size.x, size.y},
-                                viewport, fonts, outlines, limits, &label, e);
+  rmr_status s = RMR_TEXT_NATIVE(unreadable_plan)(
+      (rmr_rect){-size.x / 2, 0, size.x, size.y}, viewport, fonts, outlines,
+      limits, &label, e);
 
   if (s == RMR_OK) {
     const rmr_plan* parts[] = {*plan, label};
@@ -170,8 +175,8 @@ typedef struct {
   const page_shape* shapes; /* The size and viewport of each page. */
   /* The images and templates the pages draw with. */
   const rmr_page_resources* resources;
-  const rmr_linux_fonts* fonts; /* The fonts text is laid out with. */
-  const rmr_limits* limits;     /* The limits the export runs under. */
+  const RMR_TEXT_NATIVE(fonts) * fonts; /* The fonts text is laid out with. */
+  const rmr_limits* limits;             /* The limits the export runs under. */
   /* Whether the page is listed, has a source page and is drawn as a
    * placeholder. */
   bool listed, source, placeholder;
@@ -207,8 +212,8 @@ static rmr_status plan_acquire(void* context, size_t i, const rmr_plan** out,
   if (memcmp(&viewport, &p->shapes[i].viewport, sizeof viewport)) {
     rmr_plan_free(p->built);
     p->built = nullptr;
-    return rmr_linux_error(e, RMR_ERR_BACKEND,
-                           "page plan differs from its measured sheet");
+    return RMR_TEXT_FAIL(e, RMR_ERR_BACKEND,
+                         "page plan differs from its measured sheet");
   }
 
   *out = p->built;
@@ -229,20 +234,21 @@ static void plan_release(void* context, size_t i) {
  * mode, or renders each page to SVG as soon as it is assembled. */
 static rmr_status document_pdf(
     const rmr_archive_document* document,
-    const rmr_page_resources* given_resources, const rmr_linux_fonts* fonts,
-    rmr_paper paper, size_t maximum_pages, const rmr_limits* given,
-    const rmr_pdf_options* options, rmr_cancel_fn cancel, void* context,
-    const rmr_output* output, rmr_buffer* out, rmr_document_report* report,
-    rmr_error* e, pdf_output_mode mode, double raster_dpi, rmr_svg_pages* svg) {
+    const rmr_page_resources* given_resources,
+    const RMR_TEXT_NATIVE(fonts) * fonts, rmr_paper paper, size_t maximum_pages,
+    const rmr_limits* given, const rmr_pdf_options* options,
+    rmr_cancel_fn cancel, void* context, const rmr_output* output,
+    rmr_buffer* out, rmr_document_report* report, rmr_error* e,
+    pdf_output_mode mode, double raster_dpi, rmr_svg_pages* svg) {
   if (!document || (mode == SVG_PAGES ? !svg : !out && !output) ||
       paper > RMR_PAPER_TABLET)
-    return rmr_linux_error(e, RMR_ERR_INVALID_ARGUMENT,
-                           "invalid document render input");
+    return RMR_TEXT_FAIL(e, RMR_ERR_INVALID_ARGUMENT,
+                         "invalid document render input");
 
   rmr_pdf_options checked;
 
   if (!rmr_pdf_options_read(options, &checked))
-    return rmr_linux_error(e, RMR_ERR_INVALID_ARGUMENT, "invalid PDF options");
+    return RMR_TEXT_FAIL(e, RMR_ERR_INVALID_ARGUMENT, "invalid PDF options");
 
   bool placeholder = checked.unreadable == RMR_UNREADABLE_PLACEHOLDER;
   /* The export writes through guard, so that a failure of output's own is
@@ -250,27 +256,27 @@ static rmr_status document_pdf(
   rmr_output_guard guard = {0};
 
   if (output && !rmr_output_valid(output))
-    return rmr_linux_error(e, RMR_ERR_INVALID_ARGUMENT, "invalid PDF output");
+    return RMR_TEXT_FAIL(e, RMR_ERR_INVALID_ARGUMENT, "invalid PDF output");
   if (output) rmr_output_guard_init(&guard, output);
 
   const rmr_output* target = output ? &guard.output : nullptr;
 
   rmr_limits limits = given ? *given : rmr_limits_default(), remaining = limits;
   rmr_asset_view pdf = rmr_archive_document_pdf(document);
-  rmr_linux_pdf_source* source = nullptr;
+  RMR_TEXT_NATIVE(pdf_source)* source = nullptr;
   rmr_status status = RMR_OK;
   /* Failures detected here; every inner call has already filled e. */
   const char* failure = nullptr;
 
   if (pdf.bytes) {
-    status =
-        rmr_linux_pdf_source_create(pdf.bytes, pdf.size, &limits, &source, e);
+    status = RMR_TEXT_NATIVE(pdf_source_create)(pdf.bytes, pdf.size, &limits,
+                                                &source, e);
 
     if (status != RMR_OK) return status;
   }
 
   size_t listed = rmr_archive_document_count(document),
-         total = listed ? listed : rmr_linux_pdf_source_count(source);
+         total = listed ? listed : RMR_TEXT_NATIVE(pdf_source_count)(source);
 
   if (!total) total = 1; /* An empty notebook exports one blank sheet. */
 
@@ -280,9 +286,9 @@ static rmr_status document_pdf(
       count > limits.maximum_plan_bytes /
                   (sizeof(rm_page) + sizeof(rm_page*) + sizeof(rmr_pdf_page) +
                    sizeof(page_shape))) {
-    rmr_linux_pdf_source_free(source);
-    return rmr_linux_error(e, count ? RMR_ERR_LIMIT : RMR_ERR_INVALID_ARGUMENT,
-                           "document page count invalid");
+    RMR_TEXT_NATIVE(pdf_source_free)(source);
+    return RMR_TEXT_FAIL(e, count ? RMR_ERR_LIMIT : RMR_ERR_INVALID_ARGUMENT,
+                         "document page count invalid");
   }
 
   rmr_progress progress = {
@@ -306,9 +312,9 @@ static rmr_status document_pdf(
     free(pages);
     free(shapes);
     free(documents);
-    rmr_linux_pdf_source_free(source);
-    return rmr_linux_error(e, RMR_ERR_OUT_OF_MEMORY,
-                           "document page allocation failed");
+    RMR_TEXT_NATIVE(pdf_source_free)(source);
+    return RMR_TEXT_FAIL(e, RMR_ERR_OUT_OF_MEMORY,
+                         "document page allocation failed");
   }
 
   remaining.maximum_plan_bytes -= count * (sizeof *papers + sizeof *listing +
@@ -406,8 +412,8 @@ static rmr_status document_pdf(
                : (rmr_document_page){.has_source = true, .source_page = i};
 
     if (source)
-      record =
-          rmr_document_page_checked(record, rmr_linux_pdf_source_count(source));
+      record = rmr_document_page_checked(
+          record, RMR_TEXT_NATIVE(pdf_source_count)(source));
 
     result.refused_sources += record.refused_source ? 1u : 0u;
 
@@ -415,8 +421,8 @@ static rmr_status document_pdf(
                                        canvas.y * RMR_POINTS_PER_UNIT};
 
     if (source && record.has_source) {
-      status =
-          rmr_linux_pdf_source_size(source, record.source_page, &points, e);
+      status = RMR_TEXT_NATIVE(pdf_source_size)(source, record.source_page,
+                                                &points, e);
 
       if (status != RMR_OK) goto done;
 
@@ -526,17 +532,17 @@ static rmr_status document_pdf(
   rmr_pdf_marks marks = {plan_acquire, plan_release, &marks_planner, &progress};
 
   if (mode == PDF_RECOMPOSED && source)
-    status =
-        rmr_linux_pdf_recompose_marks(source, pages, count, &marks, &remaining,
-                                      options, cancel, context, target, out, e);
+    status = RMR_TEXT_NATIVE(pdf_recompose_marks)(source, pages, count, &marks,
+                                                  &remaining, options, cancel,
+                                                  context, target, out, e);
   else if (mode == PDF_INCREMENTAL && source)
-    status = rmr_linux_pdf_incremental_marks(source, pages, count, &marks,
-                                             &remaining, options, cancel,
-                                             context, target, out, nullptr, e);
+    status = RMR_TEXT_NATIVE(pdf_incremental_marks)(
+        source, pages, count, &marks, &remaining, options, cancel, context,
+        target, out, nullptr, e);
   else
-    status = rmr_linux_pdf_overlay_marks(source, pages, count, &marks,
-                                         &remaining, options, cancel, context,
-                                         target, out, &result.pdf, e);
+    status = RMR_TEXT_NATIVE(pdf_overlay_marks)(
+        source, pages, count, &marks, &remaining, options, cancel, context,
+        target, out, &result.pdf, e);
   if (status == RMR_OK && report) *report = result;
 
 done:
@@ -554,20 +560,20 @@ done:
   free(listing);
   free(pages);
   free(shapes);
-  rmr_linux_pdf_source_free(source);
+  RMR_TEXT_NATIVE(pdf_source_free)(source);
 
   if (output && guard.status != RMR_OK) {
     status = guard.status;
     failure = "PDF output write failed";
   }
 
-  return failure ? rmr_linux_error(e, status, failure) : status;
+  return failure ? RMR_TEXT_FAIL(e, status, failure) : status;
 }
 
 /* Renders a document to a PDF. */
-rmr_status rmr_linux_document_pdf(
+rmr_status RMR_TEXT_NATIVE(document_pdf)(
     const rmr_archive_document* document, const rmr_page_resources* resources,
-    const rmr_linux_fonts* fonts, rmr_paper paper, size_t maximum_pages,
+    const RMR_TEXT_NATIVE(fonts) * fonts, rmr_paper paper, size_t maximum_pages,
     const rmr_limits* limits, rmr_cancel_fn cancel, void* context,
     rmr_buffer* out, rmr_document_report* report, rmr_error* error) {
   return document_pdf(document, resources, fonts, paper, maximum_pages, limits,
@@ -576,9 +582,9 @@ rmr_status rmr_linux_document_pdf(
 }
 
 /* Renders a document over its source PDF, keeping the source pages. */
-rmr_status rmr_linux_document_pdf_preserving(
+rmr_status RMR_TEXT_NATIVE(document_pdf_preserving)(
     const rmr_archive_document* document, const rmr_page_resources* resources,
-    const rmr_linux_fonts* fonts, rmr_paper paper, size_t maximum_pages,
+    const RMR_TEXT_NATIVE(fonts) * fonts, rmr_paper paper, size_t maximum_pages,
     const rmr_limits* limits, rmr_cancel_fn cancel, void* context,
     rmr_buffer* out, rmr_document_report* report, rmr_error* error) {
   return document_pdf(document, resources, fonts, paper, maximum_pages, limits,
@@ -587,9 +593,9 @@ rmr_status rmr_linux_document_pdf_preserving(
 }
 
 /* Renders a document as a PDF recomposed from its source pages. */
-rmr_status rmr_linux_document_pdf_recomposed(
+rmr_status RMR_TEXT_NATIVE(document_pdf_recomposed)(
     const rmr_archive_document* document, const rmr_page_resources* resources,
-    const rmr_linux_fonts* fonts, rmr_paper paper, size_t maximum_pages,
+    const RMR_TEXT_NATIVE(fonts) * fonts, rmr_paper paper, size_t maximum_pages,
     const rmr_limits* limits, rmr_cancel_fn cancel, void* context,
     rmr_buffer* out, rmr_document_report* report, rmr_error* error) {
   return document_pdf(document, resources, fonts, paper, maximum_pages, limits,
@@ -598,9 +604,9 @@ rmr_status rmr_linux_document_pdf_recomposed(
 }
 
 /* Renders a document to a PDF with options. */
-rmr_status rmr_linux_document_pdf_with_options(
+rmr_status RMR_TEXT_NATIVE(document_pdf_with_options)(
     const rmr_archive_document* document, const rmr_page_resources* resources,
-    const rmr_linux_fonts* fonts, rmr_paper paper, size_t maximum_pages,
+    const RMR_TEXT_NATIVE(fonts) * fonts, rmr_paper paper, size_t maximum_pages,
     const rmr_limits* limits, const rmr_pdf_options* options,
     rmr_cancel_fn cancel, void* context, rmr_buffer* out,
     rmr_document_report* report, rmr_error* error) {
@@ -610,9 +616,9 @@ rmr_status rmr_linux_document_pdf_with_options(
 }
 
 /* Renders a document over its source PDF with options. */
-rmr_status rmr_linux_document_pdf_preserving_with_options(
+rmr_status RMR_TEXT_NATIVE(document_pdf_preserving_with_options)(
     const rmr_archive_document* document, const rmr_page_resources* resources,
-    const rmr_linux_fonts* fonts, rmr_paper paper, size_t maximum_pages,
+    const RMR_TEXT_NATIVE(fonts) * fonts, rmr_paper paper, size_t maximum_pages,
     const rmr_limits* limits, const rmr_pdf_options* options,
     rmr_cancel_fn cancel, void* context, rmr_buffer* out,
     rmr_document_report* report, rmr_error* error) {
@@ -622,9 +628,9 @@ rmr_status rmr_linux_document_pdf_preserving_with_options(
 }
 
 /* Renders a document as a recomposed PDF with options. */
-rmr_status rmr_linux_document_pdf_recomposed_with_options(
+rmr_status RMR_TEXT_NATIVE(document_pdf_recomposed_with_options)(
     const rmr_archive_document* document, const rmr_page_resources* resources,
-    const rmr_linux_fonts* fonts, rmr_paper paper, size_t maximum_pages,
+    const RMR_TEXT_NATIVE(fonts) * fonts, rmr_paper paper, size_t maximum_pages,
     const rmr_limits* limits, const rmr_pdf_options* options,
     rmr_cancel_fn cancel, void* context, rmr_buffer* out,
     rmr_document_report* report, rmr_error* error) {
@@ -634,15 +640,14 @@ rmr_status rmr_linux_document_pdf_recomposed_with_options(
 }
 
 /* Renders a document to a PDF and streams it to an output. */
-rmr_status rmr_linux_document_pdf_to_output(
+rmr_status RMR_TEXT_NATIVE(document_pdf_to_output)(
     const rmr_archive_document* document, const rmr_page_resources* resources,
-    const rmr_linux_fonts* fonts, rmr_paper paper, size_t maximum_pages,
+    const RMR_TEXT_NATIVE(fonts) * fonts, rmr_paper paper, size_t maximum_pages,
     const rmr_limits* limits, const rmr_pdf_options* options,
     rmr_cancel_fn cancel, void* context, const rmr_output* output,
     rmr_document_report* report, rmr_error* error) {
   if (!output)
-    return rmr_linux_error(error, RMR_ERR_INVALID_ARGUMENT,
-                           "invalid PDF output");
+    return RMR_TEXT_FAIL(error, RMR_ERR_INVALID_ARGUMENT, "invalid PDF output");
 
   return document_pdf(document, resources, fonts, paper, maximum_pages, limits,
                       options, cancel, context, output, nullptr, report, error,
@@ -650,15 +655,14 @@ rmr_status rmr_linux_document_pdf_to_output(
 }
 
 /* Renders a document over its source PDF and streams it to an output. */
-rmr_status rmr_linux_document_pdf_preserving_to_output(
+rmr_status RMR_TEXT_NATIVE(document_pdf_preserving_to_output)(
     const rmr_archive_document* document, const rmr_page_resources* resources,
-    const rmr_linux_fonts* fonts, rmr_paper paper, size_t maximum_pages,
+    const RMR_TEXT_NATIVE(fonts) * fonts, rmr_paper paper, size_t maximum_pages,
     const rmr_limits* limits, const rmr_pdf_options* options,
     rmr_cancel_fn cancel, void* context, const rmr_output* output,
     rmr_document_report* report, rmr_error* error) {
   if (!output)
-    return rmr_linux_error(error, RMR_ERR_INVALID_ARGUMENT,
-                           "invalid PDF output");
+    return RMR_TEXT_FAIL(error, RMR_ERR_INVALID_ARGUMENT, "invalid PDF output");
 
   return document_pdf(document, resources, fonts, paper, maximum_pages, limits,
                       options, cancel, context, output, nullptr, report, error,
@@ -666,15 +670,14 @@ rmr_status rmr_linux_document_pdf_preserving_to_output(
 }
 
 /* Renders a document as a recomposed PDF and streams it to an output. */
-rmr_status rmr_linux_document_pdf_recomposed_to_output(
+rmr_status RMR_TEXT_NATIVE(document_pdf_recomposed_to_output)(
     const rmr_archive_document* document, const rmr_page_resources* resources,
-    const rmr_linux_fonts* fonts, rmr_paper paper, size_t maximum_pages,
+    const RMR_TEXT_NATIVE(fonts) * fonts, rmr_paper paper, size_t maximum_pages,
     const rmr_limits* limits, const rmr_pdf_options* options,
     rmr_cancel_fn cancel, void* context, const rmr_output* output,
     rmr_document_report* report, rmr_error* error) {
   if (!output)
-    return rmr_linux_error(error, RMR_ERR_INVALID_ARGUMENT,
-                           "invalid PDF output");
+    return RMR_TEXT_FAIL(error, RMR_ERR_INVALID_ARGUMENT, "invalid PDF output");
 
   return document_pdf(document, resources, fonts, paper, maximum_pages, limits,
                       options, cancel, context, output, nullptr, report, error,
@@ -682,9 +685,9 @@ rmr_status rmr_linux_document_pdf_recomposed_to_output(
 }
 
 /* Renders a document to SVG. */
-rmr_status rmr_linux_document_svg(
+rmr_status RMR_TEXT_NATIVE(document_svg)(
     const rmr_archive_document* document, const rmr_page_resources* resources,
-    const rmr_linux_fonts* fonts, rmr_paper paper, size_t maximum_pages,
+    const RMR_TEXT_NATIVE(fonts) * fonts, rmr_paper paper, size_t maximum_pages,
     double raster_dpi, const rmr_limits* limits, rmr_cancel_fn cancel,
     void* context, rmr_svg_pages* out, rmr_document_report* report,
     rmr_error* error) {
@@ -694,9 +697,9 @@ rmr_status rmr_linux_document_svg(
 }
 
 /* Renders a document to SVG with options. */
-rmr_status rmr_linux_document_svg_with_options(
+rmr_status RMR_TEXT_NATIVE(document_svg_with_options)(
     const rmr_archive_document* document, const rmr_page_resources* resources,
-    const rmr_linux_fonts* fonts, rmr_paper paper, size_t maximum_pages,
+    const RMR_TEXT_NATIVE(fonts) * fonts, rmr_paper paper, size_t maximum_pages,
     double raster_dpi, const rmr_limits* limits, const rmr_pdf_options* options,
     rmr_cancel_fn cancel, void* context, rmr_svg_pages* out,
     rmr_document_report* report, rmr_error* error) {

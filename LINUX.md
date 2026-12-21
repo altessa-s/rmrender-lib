@@ -17,7 +17,7 @@ is C++. RMRender sources remain C23. On Debian 13:
 apt-get install clang cmake ninja-build pkg-config python3 ca-certificates libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev libfontconfig1-dev libharfbuzz-dev zlib1g-dev
 python3 scripts/fetch-pdfium.py --platform linux-x64 --output /path/to/pdfium
 cmake -S . -B build -G Ninja -DCMAKE_C_COMPILER=clang \
-    -DRMRENDER_BUILD_LINUX=ON -DRMRENDER_BUILD_RMLINES=ON \
+    -DRMRENDER_BUILD_CAIRO=ON -DRMRENDER_BUILD_RMLINES=ON \
     -DRMRENDER_BUILD_RMDOC=ON -DRMRENDER_WERROR=ON \
     -DPDFium_ROOT=/path/to/pdfium -DCMAKE_PREFIX_PATH=/path/to/installed/siblings
 cmake --build build --target all check
