@@ -7,11 +7,14 @@
 
 #include "test.h"
 
+/* Cancel callback that reports cancellation on its first poll. */
 static bool cancelled(void* context) {
   (void)context;
   return true;
 }
 
+/* Renders a red rectangle on 100x80 and 200x160 sheets with the Apple backend
+ * and checks the bitmap size and where the red falls. */
 int main(void) {
   rmr_plan* p = rectangle((rmr_color){1, 0, 0, 1}, RMR_BLEND_NORMAL);
   rmr_sheet sheets[2];
@@ -106,7 +109,9 @@ int main(void) {
 
   OK(rmr_apple_bitmap(p, 1, (rmr_color){0}, nullptr, nullptr, nullptr, &b,
                       nullptr));
+
   for (size_t i = 3; i < b.stride * b.height; i += 4) CHECK(b.pixels[i] == 0);
+
   rmr_bitmap_free(&b);
 
   rmr_plan_free(p);

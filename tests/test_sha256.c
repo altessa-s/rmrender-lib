@@ -11,13 +11,16 @@
 
 #include "rmr_sha256.h"
 
+/* Writes the 32 digest bytes as 64 lowercase hex characters. */
 static void hex_digest(rmr_sha256_digest d, char out[65]) {
   for (size_t i = 0; i < 32; i++) snprintf(out + 2 * i, 3, "%02x", d.bytes[i]);
 }
 
+/* Fails the test unless the digest, in hex, equals the expected string. */
 static void expect(rmr_sha256_digest d, const char* digest) {
   char got[65];
   hex_digest(d, got);
+
   if (strcmp(got, digest)) {
     fprintf(stderr, "sha256 %s, expected %s\n", got, digest);
     abort();
@@ -41,15 +44,19 @@ static void vectors(void) {
       {"The quick brown fox jumps over the lazy dog",
        "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592"},
   };
+
   for (size_t c = 0; c < sizeof cases / sizeof *cases; c++) {
     const char* text = cases[c].text;
     size_t n = strlen(text);
     expect(rmr_sha256_of(text, n), cases[c].digest);
+
     for (size_t piece = 1; piece <= 130; piece++) {
       rmr_sha256 h;
       rmr_sha256_init(&h);
+
       for (size_t at = 0; at < n; at += piece)
         rmr_sha256_update(&h, text + at, n - at < piece ? n - at : piece);
+
       expect(rmr_sha256_final(&h), cases[c].digest);
     }
   }
@@ -65,21 +72,28 @@ static void million(void) {
   memset(a, 'a', N);
   expect(rmr_sha256_of(a, N), digest);
   static const size_t pieces[] = {1, 3, 55, 56, 63, 64, 65, 127, 4099};
+
   for (size_t p = 0; p < sizeof pieces / sizeof *pieces; p++) {
     rmr_sha256 h;
     rmr_sha256_init(&h);
     size_t at = 0, step = 0;
+
     while (at < N) {
       size_t n = pieces[(p + step++) % (sizeof pieces / sizeof *pieces)];
+
       if (n > N - at) n = N - at;
+
       rmr_sha256_update(&h, a + at, n);
       at += n;
     }
+
     expect(rmr_sha256_final(&h), digest);
   }
+
   free(a);
 }
 
+/* Runs the standard SHA-256 test vectors and the one-million-byte vector. */
 int main(void) {
   vectors();
   million();

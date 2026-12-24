@@ -16,6 +16,7 @@
 
 #include "test.h"
 
+/* Writes json to directory/name.template. */
 static void write_template(const char* directory, const char* name,
                            const char* json) {
   char path[512];
@@ -33,12 +34,20 @@ static void write_template(const char* directory, const char* name,
   CHECK(fclose(file) == 0);
 }
 
+/* Pins the template store: lookup in a custom directory with a non-ASCII name
+ * and a bundled one, in layered order. */
 int main(void) {
 #ifdef _WIN32
   char root[256];
   test_windows_temp_directory(root, sizeof root);
 #else
-  char root[] = "/tmp/rmr-template-XXXXXX";
+  /* Under TMPDIR when it is set, as svg_check.h places its files. The root
+   * is kept short enough for the directory names built under it. */
+  const char* directory = getenv("TMPDIR");
+  char root[200];
+  int written = snprintf(root, sizeof root, "%s/rmr-template-XXXXXX",
+                         directory && *directory ? directory : "/tmp");
+  CHECK(written > 0 && (size_t)written < sizeof root);
   CHECK(mkdtemp(root));
 #endif
 
@@ -74,6 +83,7 @@ int main(void) {
                             "LPT9.x", "com0", "AUX .x", "COM\xC2\xB9", "a:b",
                             "a<b",    "a>b",  "a\"b",   "a|b",         "a?b",
                             "a*b",    "a\tb", "Paper.", "Paper "};
+
   for (size_t i = 0; i < sizeof reserved / sizeof *reserved; i++) {
     rm_str name = {reserved[i], strlen(reserved[i])};
 #ifdef _WIN32
@@ -84,14 +94,25 @@ int main(void) {
     CHECK(!model);
 #endif
   }
+
   /* Device-like names that are plain files everywhere. */
   const char* plain[] = {"CONSOLE", "COM10",     "Null",
                          "LPT",     "con-paper", "aux_lines"};
+
   for (size_t i = 0; i < sizeof plain / sizeof *plain; i++) {
     OK(rmr_template_store_resolve(store, (rm_str){plain[i], strlen(plain[i])},
                                   &model));
     CHECK(!model);
   }
+
+  /* A single-directory store reads the bundled copy, which the layered
+   * store above hid behind the custom one. */
+  rmr_template_store* single = nullptr;
+  OK(rmr_template_store_create(bundled, nullptr, &single, nullptr));
+  OK(rmr_template_store_resolve(single, (rm_str){"Paper", 5}, &model));
+  CHECK(model && model->count == 1);
+  rmr_template_store_free(single);
+
   write_template(custom, "Paper", "invalid");
   CHECK(rmr_template_store_resolve(store, (rm_str){"Paper", 5}, &model) !=
         RMR_OK);
@@ -111,11 +132,13 @@ int main(void) {
 
   const char* paths[] = {"\xD0\xA2\xD0\xB5\xD1\x81\xD1\x82/Paper",
                          "bundled/Paper", "bundled/Fallback"};
+
   for (size_t i = 0; i < 3; i++) {
     char path[512];
     snprintf(path, sizeof path, "%s/%s.template", root, paths[i]);
     CHECK(unlink(path) == 0);
   }
+
   CHECK(rmdir(custom) == 0 && rmdir(bundled) == 0 && rmdir(root) == 0);
 
   puts("template source precedence, fallback, blank source and limits passed");

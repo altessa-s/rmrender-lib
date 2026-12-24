@@ -7,6 +7,8 @@
 #include "rmr_internal.h"
 #include "test.h"
 
+/* A landscape template with a Cyrillic and emoji name, categories, constants
+ * and expressions, used as the valid input. */
 static const char fixture[] =
     "{\"name\":\"Own \\u041b\\u0438\\u043d\\u0438\\u0438 \\ud83d\\udcd3\","
     "\"orientation\":\"landscape\",\"categories\":[\"Lines\",\"Own\"],"
@@ -17,16 +19,21 @@ static const char fixture[] =
     "\"data\":[\"M\",0,0,\"L\",\"w\",0],\"strokeWidth\":1,\"strokeColor\":\"#"
     "12345680\"}]}]}";
 
+/* Decodes a template from the string s into *d. */
 static rmr_status decode(const char* s, rmr_template_document** d) {
   return rmr_template_document_decode(s, strlen(s), nullptr, d, nullptr);
 }
 
+/* Checks that decoding s fails with status and leaves *d untouched. */
 static void reject(const char* s, rmr_status status) {
   rmr_template_document* sentinel = (rmr_template_document*)(uintptr_t)1;
   CHECK(decode(s, &sentinel) == status);
   CHECK(sentinel == (rmr_template_document*)(uintptr_t)1);
 }
 
+/* Pins rmr_template_document_decode: the name, orientation and categories of
+ * the fixture, that the document does not borrow the source buffer, and that
+ * malformed templates are rejected. */
 int main(void) {
   rmr_template_document* d = nullptr;
   char borrowed[sizeof fixture];
@@ -90,6 +97,7 @@ int main(void) {
       "\"repeat\":false}]}",
       "{\"name\":\"x\",\"items\":[{\"type\":\"path\",\"data\":[\"M\",\"1 "
       "+\",0]}]}"};
+
   for (size_t i = 0; i < sizeof invalid / sizeof *invalid; i++)
     reject(invalid[i], RMR_ERR_INVALID_ARGUMENT);
 
@@ -108,16 +116,20 @@ int main(void) {
   }
 
   size_t attempts = 0;
+
   for (; attempts < 1000; attempts++) {
     rmr_test_fail_after(attempts);
     d = nullptr;
     rmr_status s = decode(fixture, &d);
+
     if (s == RMR_OK) {
       rmr_template_document_free(d);
       break;
     }
+
     CHECK(s == RMR_ERR_OUT_OF_MEMORY && !d);
   }
+
   rmr_test_fail_after(SIZE_MAX);
   CHECK(attempts > 30 && attempts < 1000);
 
@@ -143,6 +155,7 @@ int main(void) {
   /* Deterministic mutation smoke: success is safe to destroy; failures never
    * publish. */
   uint32_t state = 123;
+
   for (size_t i = 0; i < 3000; i++) {
     char mutated[sizeof fixture];
     memcpy(mutated, fixture, sizeof fixture);
@@ -153,6 +166,7 @@ int main(void) {
     d = nullptr;
     rmr_status s = rmr_template_document_decode(mutated, sizeof fixture - 1,
                                                 nullptr, &d, nullptr);
+
     if (s == RMR_OK)
       rmr_template_document_free(d);
     else

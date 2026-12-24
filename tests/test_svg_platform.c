@@ -22,8 +22,11 @@
 /* Whether the buffer contains needle. */
 static bool contains(const rmr_buffer* b, const char* needle) {
   size_t n = strlen(needle);
+
   for (size_t i = 0; i + n <= b->size; i++)
+
     if (!memcmp(b->bytes + i, needle, n)) return true;
+
   return false;
 }
 
@@ -94,6 +97,7 @@ static void notebook(const native(fonts) * fonts, const char* tool) {
                          &error) == RMR_ERR_UNSUPPORTED);
 
   const char* keep = getenv("RMR_SVG_KEEP_PAGE");
+
   if (keep && *keep) {
     FILE* f = fopen(keep, "wb");
     CHECK(f && fwrite(svg.bytes, 1, svg.size, f) == svg.size);
@@ -151,6 +155,7 @@ static void imported(const char* tool) {
                           nullptr, nullptr, nullptr, &pages, &report, &error));
   CHECK(pages.count == 2 && report.document_pages == 2 &&
         report.rendered_pages == 2);
+
   for (size_t i = 0; i < pages.count; i++) {
     CHECK(svg_well_formed((const char*)pages.pages[i].bytes,
                           pages.pages[i].size));
@@ -164,10 +169,13 @@ static void imported(const char* tool) {
     rmr_bitmap drawn = {0};
     CHECK(svg_rasterize(tool, &pages.pages[1], 100, 100, &drawn));
     size_t blue = 0;
+
     for (size_t i = 0; i < 100 * 100; i++) {
       const uint8_t* p = drawn.pixels + i * 4;
+
       if (p[0] < 30 && p[1] < 30 && p[2] > 220) blue++;
     }
+
     printf("imported PDF page: %.2f%% blue\n", (double)blue / 100);
     CHECK(blue > 9500);
     free(drawn.pixels);
@@ -192,9 +200,13 @@ static void imported(const char* tool) {
   rmr_archive_document_free(document);
 }
 
+/* Creates the fonts from argv[1], renders a notebook and an imported page to
+ * SVG with the platform backend and compares them with the raster when an SVG
+ * rasterizer exists. */
 int main(int argc, char** argv) {
   CHECK(argc == 2);
   const char* tool = svg_rasterizer();
+
   if (!tool) puts("no SVG rasterizer; visual comparisons skipped");
 
   native(fonts)* fonts = nullptr;

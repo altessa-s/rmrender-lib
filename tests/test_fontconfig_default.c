@@ -33,22 +33,29 @@
 /* Removes the files in directory and then directory, as far as possible. */
 static void remove_directory(const char* directory) {
   GDir* dir = g_dir_open(directory, 0, nullptr);
+
   if (dir) {
     for (const char* name; (name = g_dir_read_name(dir));) {
       char* path = g_build_filename(directory, name, nullptr);
       g_unlink(path);
       g_free(path);
     }
+
     g_dir_close(dir);
   }
+
   g_rmdir(directory);
 }
 
+/* Pins that font creation works with no Fontconfig configuration, or with the
+ * preset one given as argv[2], using the fonts in argv[1] under a scratch
+ * directory. */
 int main(int argc, char** argv) {
   argv = test_arguments(argc, argv);
   CHECK(argc == 2 || argc == 3);
   (void)test_fopen;
   const char* preset = argc == 3 ? argv[2] : nullptr;
+
   if (preset)
     CHECK(g_getenv("FONTCONFIG_FILE") &&
           !strcmp(g_getenv("FONTCONFIG_FILE"), preset));
@@ -77,6 +84,7 @@ int main(int argc, char** argv) {
   bool missing = !found;
   FcStrFree(found);
   FcConfigDestroy(probe);
+
   if (!preset && g_getenv("RMR_TEST_FONTCONFIG_MISSING")) CHECK(missing);
 
 #ifdef _WIN32
@@ -105,6 +113,7 @@ int main(int argc, char** argv) {
    * wait for that through a font map. */
   PangoFontMap* map =
       pango_cairo_font_map_new_for_font_type(CAIRO_FONT_TYPE_FT);
+
   if (map) {
     (void)pango_fc_font_map_get_config(PANGO_FC_FONT_MAP(map));
     g_object_unref(map);
@@ -122,7 +131,9 @@ int main(int argc, char** argv) {
   char* output = nullptr;
   gsize length = 0;
   CHECK(g_file_get_contents(captured, &output, &length, nullptr));
+
   if (length) fprintf(stderr, "unexpected stderr:\n%s", output);
+
   CHECK(!length);
   g_free(output);
   g_unlink(captured);
@@ -132,13 +143,16 @@ int main(int argc, char** argv) {
   bool created = g_file_test(cache, G_FILE_TEST_IS_DIR);
   CHECK(created == (missing && !preset));
   GStatBuf status;
+
   if (created)
     CHECK(g_stat(cache, &status) == 0 && (status.st_mode & 0777) == 0700);
+
   char* spelling = rmr_font_cache_directory(cache);
   CHECK(spelling && !strcmp(spelling, cache));
 #endif
 
   const char* file = g_getenv("FONTCONFIG_FILE");
+
   if (preset)
     CHECK(file && !strcmp(file, preset));
   else if (missing) {
@@ -151,6 +165,7 @@ int main(int argc, char** argv) {
     g_free(content);
     g_free(expected);
   } else
+
     CHECK(!file);
 
   /* The empty configuration parses. */

@@ -3,9 +3,9 @@
 Linux output is opt-in. `RMRender::linux` renders plans to premultiplied RGBA8
 and multipage PDF; `RMRender::linux_text` adds paragraphs, anchors and notebook
 pages; `RMRender::linux_document` exports RMDoc documents with text, handwriting,
-PNG/JPEG attachments, templates and original PDF pages. `RMRender::linux_marks` adds highlight extraction and
-OCR sheet preparation. Windows remains deferred.
-The independent Swift package, noise table and texture/template assets are unchanged.
+PNG/JPEG attachments, templates and original PDF pages. `RMRender::linux_marks` adds
+highlight extraction and OCR sheet preparation. The same backend builds on macOS
+and Windows: see [CAIRO.md](CAIRO.md) and [WINDOWS.md](WINDOWS.md).
 
 ## Build
 
@@ -17,7 +17,7 @@ is C++. RMRender sources remain C23. On Debian 13:
 apt-get install clang cmake ninja-build pkg-config python3 ca-certificates libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev libfontconfig1-dev libharfbuzz-dev zlib1g-dev
 python3 scripts/fetch-pdfium.py --platform linux-x64 --output /path/to/pdfium
 cmake -S . -B build -G Ninja -DCMAKE_C_COMPILER=clang \
-    -DRMRENDER_BUILD_LINUX=ON -DRMRENDER_BUILD_RMLINES=ON \
+    -DRMRENDER_BUILD_CAIRO=ON -DRMRENDER_BUILD_RMLINES=ON \
     -DRMRENDER_BUILD_RMDOC=ON -DRMRENDER_WERROR=ON \
     -DPDFium_ROOT=/path/to/pdfium -DCMAKE_PREFIX_PATH=/path/to/installed/siblings
 cmake --build build --target all check
@@ -25,8 +25,8 @@ cmake --install build --prefix /path/to/sdk
 ```
 
 Install RMLines and RMDoc first, or add their targets before this project.
-The optional downloader supports `linux-x64` and `linux-arm64`, pins PDFium
-chromium/8206 and verifies SHA-256. It requires Python 3.12+ and is never run by
+The optional downloader `scripts/fetch-pdfium.py` pins PDFium chromium/8206 and
+verifies SHA-256; on Linux it supports `linux-x64` and `linux-arm64`. It requires Python 3.12+ and is never run by
 CMake. Consumer-provided PDFium SDKs are supported through `PDFium_ROOT`.
 Dependencies are not bundled or installed by RMRender; distribute the appropriate
 runtime libraries and their license notices, including PDFium's LICENSE/licenses.
@@ -56,7 +56,7 @@ if (status == RMR_OK)
 rmr_linux_fonts_free(fonts);
 ```
 
-The existing open font resources are loaded through a directory or byte callback.
+The bundled open font resources are loaded through a directory or byte callback.
 Private Fontconfig/Pango maps use anonymous memfd resources: no temporary font
 files or process-wide font registration. `/proc/self/fd` must be available.
 Pango still loads Fontconfig's default configuration, which rendering never
@@ -123,8 +123,9 @@ font or curved-stroke pixel equality.
   runs. Combining marks and format controls remain in their shaping context.
   Wrapping uses calibrated logical advances, and caret offsets include
   CoreText-style tracking corrections. Complex-script, mixed-direction,
-  ligature-boundary and synthetic italic positions can still differ from CoreText. This is calibrated Linux layout, not exact
-  Apple/Swift parity. See the reproducible comparison below.
+  ligature-boundary and synthetic italic positions can still differ from CoreText.
+  This is calibrated Linux layout, not exact Apple/Swift parity; see the
+  comparison below.
 - Fresh PDF export supports page reorder, hiding and insertion, quarter-turn
   rotation, shifted MediaBox and intentional CropBox. It copies URI and local
   links (direct destinations and GoTo actions, including named destinations),
@@ -173,15 +174,8 @@ all four rotations with shifted MediaBox/CropBox, and incremental byte preservat
 fixtures. CI includes static/shared Linux jobs with ASan/UBSan. Standalone tests
 release Fontconfig's global cache at exit so LeakSanitizer stays enabled.
 
-Local validation: Linux arm64, Clang 19, Cairo 1.18.4, Pango 1.56.3 and PDFium
-8125 passed 36 tests in static and shared/ASan/UBSan builds on both arm64 and
-x64 with RMMarks and Poppler enabled (one fewer without RMMarks, two fewer
-without Poppler). The x64 runs used Docker amd64 emulation on Apple Silicon;
-native x64 CI remains configured independently. An independent
-CMake consumer linked and ran against the installed shared SDK. The Linux marks
-component also passed independent installed CMake and static pkg-config consumers. AppleClang
-passed 34 tests with ASan/UBSan. Linux CI also installs the SDK and runs an
-independent consumer of the installed document and marks targets.
+Linux CI also installs the SDK and runs an independent consumer of the installed
+document and marks targets.
 
 ### Text comparison
 
@@ -189,8 +183,7 @@ Build `text_metrics_probe` on Apple and Linux, then run it with the packaged
 `resources/fonts` directory. It emits 432 width measurements (sizes 32/36/46/64,
 nine Latin and multilingual strings, three faces, regular/bold/italic combinations), followed
 by line ranges, baselines and UTF-16 carets for a wrapped paragraph. Neither
-Swift nor device fonts are needed. The Apple C backend is the reference here;
-this does not constitute a new comparison against Swift itself.
+Swift nor device fonts are needed. The Apple C backend is the reference.
 
 ```sh
 cmake --build build --target text_metrics_probe
@@ -204,10 +197,9 @@ are within 0.01 and carets within 0.02 document units. These are regression-test
 against independent Apple measurements, alongside PDF glyph origins and a narrow
 column that fits only after calibration. Combining sequences are kept intact at
 emergency breaks. The serif `AVATAR office ffi` measurements, including synthetic
-bold italic, are within 0.05 at size 32. The maximum error in the original 108-case
-size-32 probe dropped from 3.42 to 0.081 units after correcting synthetic kerning
-and neutral-glyph font selection. Preserving fractional HVAR advances reduces the maximum across all 432 cases
-from 0.192 to 0.0104 document units (size-36 serif `AVATAR office ffi`). Independent CoreText widths are stored in
+bold italic, are within 0.05 at size 32. The maximum error across all 432 cases is
+0.0104 document units (size-36 serif `AVATAR office ffi`), because the backend
+preserves fractional HVAR advances. Independent CoreText widths are stored in
 `tests/text_metrics_reference.h`; Linux checks them in forward and reverse order
 with a fixed tolerance of 0.015 document units. A PDF glyph-origin test independently
 checks the synthetic bold-italic A/V pair.
@@ -232,9 +224,7 @@ Synthetic-italic marks use the attachment vector from their base glyph, includin
 the advance preceding an LTR mark and the font's horizontal/vertical scale ratio.
 Mark features remain enabled during the reference shaping pass: disabling them
 can change Hebrew glyph decomposition. Fractional HVAR corrections preserve LTR
-mark attachments when the base advance changes. This resolves the previously
-observed Devanagari displacement of 11.91 units and pointed-Hebrew displacement
-of 10.61 units in the inspected size-64 bold-italic cases.
+mark attachments when the base advance changes.
 
 Each case creates a fresh font map: HVAR base metrics explicitly reset named
 instance coordinates, so the first selected weight cannot change later results.
@@ -325,18 +315,18 @@ modes. CI installs `poppler-utils` to enable this regression. Both modes preserv
 the mixed lines and their Unicode exactly in these fixtures. This does not claim
 universal reading-order equivalence for arbitrary PDFs or bidirectional text.
 
-The stock upstream PDFium `ActualText` limitation still applies to imported PDFs and
-to unsupported clusters handled by the native renderer. Apple continues to use
-its existing platform font behavior.
+The stock upstream PDFium `ActualText` limitation applies to imported PDFs and
+to unsupported clusters handled by the native renderer. Apple uses its platform
+font behavior.
 
-A redundant normal-face overlay no longer splits Arabic shaping: explicit base
+A redundant normal-face overlay does not split Arabic shaping: explicit base
 weight/style attributes allow Pango to merge equivalent adjacent spans. Medium
 paragraphs keep their medium weight when a face overlay requests non-bold text.
 RTL leading carets account for retained pair positioning at soft wraps. The
 seven-line Arabic numbered-list fixture checks independent CoreText line starts
-and ends within 0.02 units, including the previously observed 1.28-unit mismatch.
+and ends within 0.02 units.
 
-`linux` now inspects the preserving result through PDFium for retained AcroForm
+The `linux` tests inspect the preserving result through PDFium for retained AcroForm
 values, note text, attachment, outline and signature contents, in addition to the
 exact original-byte prefix. Its signature fixture is synthetic and checks object
 preservation, not cryptographic validation. `linux_pdf_text_poppler` checks a
@@ -345,14 +335,14 @@ the raw marked-content bytes and default/raw Poppler extraction stay intact.
 PDFium's extraction limitation is not loss of Unicode from the exported file.
 
 The backend is also available on macOS via `RMRENDER_BUILD_CAIRO`; see
-[shared backend setup, fresh PDF rewriting and current parity results](CAIRO.md).
+[shared backend setup, fresh PDF rewriting and parity checks](CAIRO.md).
 The optional `pdfium_actualtext` capability test makes the upstream extraction
 limitation visible as a skip; `RMRENDER_REQUIRE_PDFIUM_ACTUALTEXT=ON` makes it
-mandatory. See [the pinned patch](patches/pdfium/README.md) for its validation status.
+mandatory. See [the pinned patch](patches/pdfium/README.md).
 
 ## Recomposition and pinned builds
 
-`rmr_linux_pdf_recompose` and `rmr_linux_document_pdf_recomposed` now support
+`rmr_linux_pdf_recompose` and `rmr_linux_document_pdf_recomposed` support
 fresh reordered, removed and duplicated source pages with annotations and
 AcroForm retained. See [the contracts and parity workflow](CAIRO.md) for native
 coordinates, shared field values, signature invalidation and explicit refusals.

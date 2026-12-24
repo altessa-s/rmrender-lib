@@ -10,12 +10,15 @@
 #include <stdio.h>
 #include <string.h>
 
+/* A PDF assembled in a fixed 32 KiB buffer, with the offset and generation of
+ * each object. */
 typedef struct {
-  char bytes[32768];
-  size_t n, offsets[32];
-  unsigned gen[32];
+  char bytes[32768];     /* The PDF bytes. */
+  size_t n, offsets[32]; /* Length written and offset of each object. */
+  unsigned gen[32];      /* Generation of each object. */
 } fixture;
 
+/* Appends printf-style text to the fixture, asserting that it fits. */
 static void add(fixture* f, const char* format, ...) {
   va_list a;
   va_start(a, format);
@@ -25,19 +28,25 @@ static void add(fixture* f, const char* format, ...) {
   f->n += (size_t)n;
 }
 
+/* Appends "id gen obj", the body and "endobj" and records the object's offset
+ * and generation. */
 static void obj(fixture* f, unsigned id, unsigned gen, const char* body) {
   f->offsets[id] = f->n;
   f->gen[id] = gen;
   add(f, "%u %u obj\n%s\nendobj\n", id, gen, body);
 }
 
+/* Appends a generation-0 object whose dictionary holds /Length and whose stream
+ * is body. */
 static void stream(fixture* f, unsigned id, const char* body) {
   f->offsets[id] = f->n;
   add(f, "%u 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n", id,
       strlen(body), body);
 }
 
-static fixture source(bool certified) {
+/* Builds the shared source PDF, with a document-level permission
+ * signature when certified is set. */
+static inline fixture source(bool certified) {
   fixture f = {0};
   add(&f, "%%PDF-1.7\n");
 
@@ -87,8 +96,10 @@ static fixture source(bool certified) {
 
   size_t x = f.n;
   add(&f, "xref\n0 17\n0000000000 65535 f \n");
+
   for (unsigned i = 1; i < 17; i++)
     add(&f, "%010zu %05u n \n", f.offsets[i], f.gen[i]);
+
   add(&f,
       "trailer\n<< /Size 17 /Root 1 0 R /ID [<0102><0304>] "
       ">>\nstartxref\n%zu\n%%%%EOF\n",

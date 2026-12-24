@@ -19,15 +19,19 @@
 
 #define DOCUMENT "44444444-4444-4444-4444-444444444444"
 
+/* Number of seed files that could not be written. */
 static int failures;
 
+/* Writes bytes to directory/kind/name and counts a failure. */
 static void save(const char* directory, const char* kind, const char* name,
                  const void* bytes, size_t size) {
   char path[1024];
   snprintf(path, sizeof path, "%s/%s/%s", directory, kind, name);
   FILE* f = fopen(path, "wb");
   bool ok = f && fwrite(bytes, 1, size, f) == size;
+
   if (f && fclose(f)) ok = false;
+
   if (!ok) {
     fprintf(stderr, "cannot write %s\n", path);
     failures++;
@@ -39,19 +43,23 @@ static void save(const char* directory, const char* kind, const char* name,
 static rmd_bytes strokes(const rm_pen_tool* tools, size_t n, size_t m) {
   rm_draft_point* points = calloc(n * m, sizeof *points);
   rm_draft_stroke* drafts = calloc(n, sizeof *drafts);
+
   if (!points || !drafts) {
     free(points);
     free(drafts);
     failures++;
     return (rmd_bytes){0};
   }
+
   for (size_t i = 0; i < n; i++) {
     for (size_t j = 0; j < m; j++)
       points[i * m + j] = rm_draft_point_make(
           (float)(-500 + 1000.0 * (double)j / (double)m),
           (float)(100 + 150.0 * (double)i + (j % 2 ? 20 : 0)));
+
     drafts[i] = rm_draft_stroke_make(
         tools[i], i % 2 ? RM_COLOR_BLUE : RM_COLOR_BLACK, points + i * m, m);
+
     // rmlines-lib refuses pen colours on highlighters and the shader.
     if (tools[i] == RM_TOOL_SHADER) {
       drafts[i].color = RM_COLOR_HIGHLIGHT;
@@ -61,6 +69,7 @@ static rmd_bytes strokes(const rm_pen_tool* tools, size_t n, size_t m) {
       drafts[i].color = RM_COLOR_YELLOW;
     }
   }
+
   rm_page_draft draft = {.author = {0x52, 0x4d, 0x52, 0x01},
                          .sheet = {1404, 1872, 1404, 1872},
                          .column = rm_draft_column_of(RM_COLUMN_MEDIUM),
@@ -68,12 +77,16 @@ static rmd_bytes strokes(const rm_pen_tool* tools, size_t n, size_t m) {
                          .stroke_count = n};
   uint8_t* bytes = nullptr;
   size_t size = 0;
+
   if (rm_write_page(&draft, &bytes, &size, nullptr) != RM_OK) failures++;
+
   free(points);
   free(drafts);
   return (rmd_bytes){bytes, size};
 }
 
+/* Packs an archive from the content, pages and an optional source PDF and
+ * writes it as a seed. */
 static void archive(const char* directory, const char* name,
                     const char* content, const rmd_bytes* pages,
                     const char* const* ids, size_t count, const fixture* pdf) {
@@ -84,30 +97,38 @@ static void archive(const char* directory, const char* name,
   files[n] = (rmd_file){{names[n], strlen(names[n])},
                         {(const uint8_t*)content, strlen(content)}};
   n++;
+
   if (pdf) {
     snprintf(names[n], sizeof names[n], DOCUMENT ".pdf");
     files[n] = (rmd_file){{names[n], strlen(names[n])},
                           {(const uint8_t*)pdf->bytes, pdf->n}};
     n++;
   }
+
   for (size_t i = 0; i < count && n < 8; i++, n++) {
     snprintf(names[n], sizeof names[n], DOCUMENT "/%s.rm", ids[i]);
     files[n] = (rmd_file){{names[n], strlen(names[n])}, pages[i]};
   }
+
   rmd_buffer zip = {0};
+
   if (rmd_pack(files, n, &zip, nullptr) != RMD_OK) {
     failures++;
     return;
   }
+
   save(directory, "archive", name, zip.bytes, zip.size);
   rmd_buffer_free(&zip);
 }
 
+/* Writes the PDF and archive seeds of the fuzz corpus into the directory in
+ * argv[1]. */
 int main(int argc, char** argv) {
   if (argc != 2) {
     fprintf(stderr, "usage: %s <directory>\n", argv[0]);
     return 2;
   }
+
   const char* directory = argv[1];
 
   fixture plain = source(false), certified = source(true);

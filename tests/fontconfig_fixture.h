@@ -41,13 +41,16 @@ static char* test_fontconfig_directory(const char* directory) {
 /* Called after Pango and Fontconfig release their maps and mapped caches. */
 static void test_fontconfig_free(char* root) {
   if (!root) return;
+
   GDir* dir = g_dir_open(root, 0, nullptr);
   CHECK(dir);
+
   for (const char* name; (name = g_dir_read_name(dir));) {
     char* path = g_build_filename(root, name, nullptr);
     CHECK(g_unlink(path) == 0);
     g_free(path);
   }
+
   g_dir_close(dir);
   CHECK(g_rmdir(root) == 0);
   g_free(root);

@@ -7,12 +7,16 @@
 #include "rmr_internal.h"
 #include "test.h"
 
+/* Compiles the expression source s and fails the test if it does not compile.
+ */
 static rmr_expression* expr(const char* s) {
   rmr_expression* p = nullptr;
   OK(rmr_expression_compile(s, strlen(s), nullptr, &p, nullptr));
   return p;
 }
 
+/* Builds the plan of template t on a 100 by 200 canvas with a 100 by 300
+ * extent. */
 static rmr_plan* plan(rmr_template* t) {
   rmr_plan* p = nullptr;
   OK(rmr_template_plan(t, (rmr_point){100, 200}, (rmr_point){100, 300},
@@ -20,25 +24,32 @@ static rmr_plan* plan(rmr_template* t) {
   return p;
 }
 
+/* Backend begin stub that counts the call. */
 static rmr_status begin(void* ctx, rmr_rect v) {
   (void)v;
   ++*(int*)ctx;
   return RMR_OK;
 }
 
+/* Backend draw stub that accepts every draw. */
 static rmr_status draw(void* ctx, const rmr_draw* d) {
   (void)ctx;
   (void)d;
   return RMR_OK;
 }
 
+/* Backend end stub that accepts the end of the plan. */
 static rmr_status end(void* ctx) {
   (void)ctx;
   return RMR_OK;
 }
 
+/* Backend abort stub that does nothing. */
 static void abort_draw(void* ctx) { (void)ctx; }
 
+/* Builds a template with constants, a group at (10, 5) and a path whose width
+ * is an expression, and pins the plan that rmr_template_plan produces from it.
+ */
 int main(void) {
   rmr_expression *step = expr("step"), *width = expr("parentWidth"),
                  *twice = expr("step * 2");
@@ -179,6 +190,7 @@ int main(void) {
   /* Numeric-only fixture: deterministic allocation-failure coverage. */
   line[1].x = (rmr_template_value){.number = 50};
   t = (rmr_template){.items = &child, .count = 1};
+
   for (size_t i = 0; i < 5; i++) {
     rmr_test_fail_after(i);
     CHECK(rmr_template_plan(&t, (rmr_point){100, 200}, (rmr_point){100, 300},
@@ -186,6 +198,7 @@ int main(void) {
                             nullptr) == RMR_ERR_OUT_OF_MEMORY &&
           !p);
   }
+
   rmr_test_fail_after(SIZE_MAX);
 
   line[0].kind = RMR_LINE;

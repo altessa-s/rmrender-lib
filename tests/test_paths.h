@@ -53,7 +53,9 @@ static char** test_arguments(int argc, char** argv) {
   CHECK(wide && count == argc);
   char** utf8 = calloc((size_t)argc + 1, sizeof *utf8);
   CHECK(utf8);
+
   for (int i = 0; i < argc; i++) utf8[i] = test_utf8(wide[i]);
+
   LocalFree(wide);
   (void)argv;
   return utf8;

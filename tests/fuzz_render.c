@@ -79,17 +79,23 @@
   } while (0)
 
 #define DOCUMENT "44444444-4444-4444-4444-444444444444"
+/* Value of limit for a counter that never cancels. */
 constexpr uint32_t NEVER = UINT32_MAX;
+/* Status the output starts with, so a render that never touched it is
+ * detectable. */
 constexpr rmr_status UNTOUCHED = (rmr_status)0x7fffffffu;
 /* The refusing output returns a value outside the library's statuses, so a
  * result equal to it can only be the output's own status passed through. */
 constexpr rmr_status REFUSED = (rmr_status)0x52454655u;
 
+/* One fuzz decision decoded from the input: the export mode and the failure,
+ * cancellation and limit settings that go with it. */
 typedef struct {
   uint32_t kind; /* the export mode, render or archive output */
   bool streamed, placeholder, tight;
+  /* Number of calls after which to fail and after which to cancel. */
   uint32_t fail_after, cancel_after;
-  size_t stop_at;
+  size_t stop_at; /* Number of output bytes after which to stop. */
 } choice;
 
 /* A byte count drawn log-uniformly from 1 to 65,536, so that headers, small
@@ -98,7 +104,9 @@ static size_t byte_count(uint32_t bits) {
   uint32_t h = bits * 2654435761u;
   h ^= h >> 15;
   uint32_t band = h % 17, r = h / 17;
+
   if (!band) return 1;
+
   size_t low = (size_t)1 << (band - 1);
   return low + r % (low + 1);
 }
@@ -138,40 +146,56 @@ static rmr_limits limits(const choice* c) {
   return l;
 }
 
+/* A sink that records the bytes written and fails after a set number of calls.
+ */
 typedef struct {
+  /* Bytes written, the call at which to fail and calls seen since. */
   size_t written, fail_after, calls_after;
-  bool failed;
+  bool failed; /* Whether the sink has failed. */
 } sink;
 
+/* Appends bytes to the fuzz sink, failing after the configured number of
+ * writes. */
 static rmr_status write_bytes(void* context, const uint8_t* bytes,
                               size_t size) {
   sink* s = context;
   FUZZ_CHECK(bytes && size);
+
   if (s->failed) {
     s->calls_after++;
     return REFUSED;
   }
+
   if (s->fail_after != NEVER && size > s->fail_after - s->written) {
     s->failed = true;
     return REFUSED;
   }
+
   s->written += size;
   return RMR_OK;
 }
 
+/* Number of cancel polls so far and the poll from which the callback cancels.
+ */
 typedef struct {
-  uint32_t calls, limit;
+  uint32_t calls, limit; /* Calls so far and the call from which to cancel. */
 } counter;
 
+/* Cancel callback that returns true once the counter has passed its limit,
+ * never when the limit is NEVER. */
 static bool cancel(void* context) {
   counter* c = context;
   return c->limit != NEVER && c->calls++ >= c->limit;
 }
 
+/* Reports whether all size bytes at value are zero. */
 static bool zero(const void* value, size_t size) {
   const uint8_t* bytes = value;
+
   for (size_t i = 0; i < size; i++)
+
     if (bytes[i]) return false;
+
   return true;
 }
 
@@ -179,6 +203,7 @@ static bool zero(const void* value, size_t size) {
  * leak check; with Fontconfig, its and Pango's global caches go too. */
 static FONTS* loaded;
 
+/* Frees the fonts the fuzzer loaded and resets the font map. */
 static void release_fonts(void) {
   FONTS_FREE(loaded);
   loaded = nullptr;
@@ -188,14 +213,17 @@ static void release_fonts(void) {
 #endif
 }
 
+/* Returns the fonts of RMR_FUZZ_FONTS, loading them on the first call. */
 static const FONTS* fonts(void) {
   static bool tried;
+
   if (!tried) {
     tried = true;
     FUZZ_CHECK(FONTS_DIRECTORY(RMR_FUZZ_FONTS, nullptr, &loaded, nullptr) ==
                RMR_OK);
     FUZZ_CHECK(!atexit(release_fonts));
   }
+
   return loaded;
 }
 
@@ -212,11 +240,14 @@ int LLVMFuzzerInitialize(int* argc, char*** argv) {
 static rmd_bytes inked_page(void) {
   static uint8_t* bytes;
   static size_t size;
+
   if (!bytes) {
     rm_draft_point points[8];
+
     for (size_t i = 0; i < 8; i++)
       points[i] = rm_draft_point_make((float)(-400 + 100 * (double)i),
                                       (float)(300 + (i % 2) * 40));
+
     rm_draft_stroke strokes[] = {
         rm_draft_stroke_make(RM_TOOL_BALLPOINT_2, RM_COLOR_BLACK, points, 8),
         rm_draft_stroke_make(RM_TOOL_PENCIL_2, RM_COLOR_BLUE, points, 8),
@@ -229,6 +260,7 @@ static rmd_bytes inked_page(void) {
                            .stroke_count = 3};
     FUZZ_CHECK(rm_write_page(&draft, &bytes, &size, nullptr) == RM_OK);
   }
+
   return (rmd_bytes){bytes, size};
 }
 
@@ -238,12 +270,14 @@ static rmd_bytes inked_page(void) {
 static void contract(rmr_status s, const rmr_error* e, const sink* stream,
                      bool streamed) {
   FUZZ_CHECK(s <= RMR_ERR_CANCELLED || (streamed && s == REFUSED));
+
   if (s != RMR_OK)
     FUZZ_CHECK(e->code == s && memchr(e->message, 0, sizeof e->message) &&
                e->message[0]);
   else
     FUZZ_CHECK(e->code == UNTOUCHED);
   if (!streamed) return;
+
   FUZZ_CHECK(!stream->calls_after);
   FUZZ_CHECK(!stream->failed || s != RMR_OK);
   FUZZ_CHECK(s != REFUSED || (stream->failed &&
@@ -276,16 +310,20 @@ static void document(const rmr_archive_document* d, const choice* c, bool svg) {
   rmr_svg_pages pages = {0};
   rmr_status s;
   bool streamed = !svg && c->streamed;
+
   if (svg) {
     s = DOCUMENT_SVG_WITH_OPTIONS(d, resources, fonts(), RMR_PAPER_A4, 4, 72,
                                   &l, &options, cancel, &polls, &pages, nullptr,
                                   &e);
+
     if (s != RMR_OK)
       FUZZ_CHECK(zero(&pages, sizeof pages));
     else
+
       for (size_t i = 0; i < pages.count; i++)
         FUZZ_CHECK(pages.pages[i].size > 5 &&
                    !memcmp(pages.pages[i].bytes, "<?xml", 5));
+
     rmr_svg_pages_free(&pages);
   } else if (streamed) {
     s = c->kind == 0 ? DOCUMENT_PDF_TO_OUTPUT(
@@ -307,13 +345,16 @@ static void document(const rmr_archive_document* d, const choice* c, bool svg) {
                        : DOCUMENT_PDF_RECOMPOSED_WITH_OPTIONS(
                              d, resources, fonts(), RMR_PAPER_A4, 4, &l,
                              &options, cancel, &polls, &out, nullptr, &e);
+
     if (s != RMR_OK)
       FUZZ_CHECK(zero(&out, sizeof out));
     else
       FUZZ_CHECK(out.size > 5 && out.size <= l.maximum_pdf_bytes &&
                  !memcmp(out.bytes, "%PDF-", 5));
+
     rmr_buffer_free(&out);
   }
+
   contract(s, &e, &stream, streamed);
 }
 
@@ -341,10 +382,12 @@ static void imported(const uint8_t* data, size_t size, const choice* c) {
   e = (rmr_error){.code = UNTOUCHED};
   s = rmr_archive_document_create(&archive, DOCUMENT, false, &l, &d, &e);
   contract(s, &e, nullptr, false);
+
   if (s != RMR_OK) {
     FUZZ_CHECK(!d);
     return;
   }
+
   document(d, c, false);
   rmr_archive_document_free(d);
 }
@@ -352,56 +395,70 @@ static void imported(const uint8_t* data, size_t size, const choice* c) {
 /* data as a .rm page, planned and rendered one way. */
 static void page(const uint8_t* data, size_t size, const choice* c) {
   rm_page* p = nullptr;
+
   if (rm_parse_page(data, size, &p, nullptr) != RM_OK) return;
+
   rmr_page_resources templates = {.template = no_template};
   rmr_limits l = limits(c);
   counter polls = {0, c->cancel_after};
   rmr_error e = {.code = UNTOUCHED};
   rmr_status s;
+
   if (c->kind == 2) {
     rmr_buffer out = {0};
     s = PAGE_SVG(p, (rmr_point){1404, 1872}, RMR_EDGE_RIBBON, 0, &templates,
                  fonts(), RMR_PAPER_A4, 72, &l, cancel, &polls, &out, &e);
+
     if (s != RMR_OK)
       FUZZ_CHECK(zero(&out, sizeof out));
     else
       FUZZ_CHECK(out.size > 5 && !memcmp(out.bytes, "<?xml", 5));
+
     rmr_buffer_free(&out);
     contract(s, &e, nullptr, false);
     rm_page_free(p);
     return;
   }
+
   rmr_plan* plan = nullptr;
   s = PAGE_PLAN(p, (rmr_point){1404, 1872}, RMR_EDGE_RIBBON, 0, &templates,
                 fonts(), &l, &plan, &e);
   contract(s, &e, nullptr, false);
   rm_page_free(p);
+
   if (s != RMR_OK) {
     FUZZ_CHECK(!plan);
     return;
   }
+
   e = (rmr_error){.code = UNTOUCHED};
+
   if (c->kind == 0) {
     rmr_bitmap bitmap = {0};
     s = BITMAP(plan, 1.0 / 8, (rmr_color){1, 1, 1, 1}, &l, cancel, &polls,
                &bitmap, &e);
+
     if (s != RMR_OK)
       FUZZ_CHECK(zero(&bitmap, sizeof bitmap));
     else
       FUZZ_CHECK(bitmap.pixels && bitmap.width && bitmap.height &&
                  bitmap.stride >= bitmap.width * 4);
+
     rmr_bitmap_free(&bitmap);
   } else {
     rmr_buffer out = {0};
     const rmr_plan* plans[] = {plan};
     s = PLANS_PDF(plans, 1, 0.5, &l, cancel, &polls, &out, &e);
+
     if (s != RMR_OK)
       FUZZ_CHECK(zero(&out, sizeof out));
     else
       FUZZ_CHECK(out.size > 5 && out.size <= l.maximum_pdf_bytes &&
                  !memcmp(out.bytes, "%PDF-", 5));
+
     rmr_buffer_free(&out);
   }
+
   contract(s, &e, nullptr, false);
   rmr_plan_free(plan);
 }
@@ -410,18 +467,23 @@ static void page(const uint8_t* data, size_t size, const choice* c) {
 static void archived(const uint8_t* data, size_t size, const choice* c) {
   rmd_limits archive_limits = rmd_limits_format();
   rmd_reader* reader = nullptr;
+
   if (rmd_reader_open((rmd_bytes){data, size}, &archive_limits, &reader,
                       nullptr) != RMD_OK)
     return;
+
   rmd_strings ids = {0};
   rmd_archive archive = {0};
   char id[128] = "";
+
   if (rmd_reader_document_ids(reader, &ids, nullptr) == RMD_OK && ids.count &&
       ids.values[0].length < sizeof id) {
     memcpy(id, ids.values[0].bytes, ids.values[0].length);
     id[ids.values[0].length] = 0;
   }
+
   rmd_strings_free(&ids);
+
   if (id[0] && rmd_reader_unpack(reader, nullptr, nullptr, &archive, nullptr) ==
                    RMD_OK) {
     rmr_limits l = limits(c);
@@ -430,28 +492,39 @@ static void archived(const uint8_t* data, size_t size, const choice* c) {
     rmr_status s =
         rmr_archive_document_create(&archive, id, c->placeholder, &l, &d, &e);
     contract(s, &e, nullptr, false);
+
     if (s == RMR_OK) {
       choice fresh = *c;
       fresh.kind = 0;
       document(d, &fresh, c->kind == 2);
     } else
+
       FUZZ_CHECK(!d);
     rmr_archive_document_free(d);
     rmd_archive_free(&archive);
   }
+
   rmd_reader_close(reader);
 }
 
+/* Hashes the input with FNV-1a and folds it to 32 bits, as libFuzzer's choice
+ * of operation. */
 uint32_t fuzz_selector(const uint8_t* data, size_t size) {
   uint64_t h = 14695981039346656037u;
+
   for (size_t i = 0; i < size; i++) h = (h ^ data[i]) * 1099511628211u;
+
   return (uint32_t)(h ^ (h >> 32));
 }
 
+/* Runs the input through one fuzz operation, with the settings decoded from
+ * rest, and returns 0. */
 int fuzz_render(const uint8_t* data, size_t size, fuzz_operation operation,
                 uint32_t rest) {
   if (size > FUZZ_MAXIMUM_INPUT || !size) return 0;
+
   choice c = decode(rest);
+
   switch (operation) {
     case FUZZ_PDF:
       imported(data, size, &c);
@@ -463,9 +536,12 @@ int fuzz_render(const uint8_t* data, size_t size, fuzz_operation operation,
       archived(data, size, &c);
       break;
   }
+
   return 0;
 }
 
+/* The libFuzzer entry point: picks the operation and settings from the input's
+ * hash and runs it. */
 int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   uint32_t h = fuzz_selector(data, size);
   return fuzz_render(data, size, (fuzz_operation)(h % FUZZ_OPERATIONS),

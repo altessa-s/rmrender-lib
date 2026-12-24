@@ -9,7 +9,43 @@
 #include <rmrender/apple.h>
 #endif
 
+/* Pins highlight colors: the palette, the argb override and its alpha. */
+static void highlight_colors(void) {
+  rm_highlight h = {.color = RM_COLOR_YELLOW};
+  rmr_color yellow, fill;
+  OK(rmr_lines_highlight_color(&h, &yellow, nullptr));
+  CHECK(yellow.red == 1 && yellow.green == .996 && yellow.blue == .356 &&
+        yellow.alpha == 1);
+
+  h.has_argb = true;
+  h.argb = 0xff000000;
+  OK(rmr_lines_highlight_color(&h, &fill, nullptr));
+  CHECK(fill.red == yellow.red && fill.green == yellow.green &&
+        fill.blue == yellow.blue && fill.alpha == yellow.alpha);
+
+  h.color = RM_COLOR_GREEN;
+  h.argb = 0x80000000;
+  OK(rmr_lines_highlight_color(&h, &fill, nullptr));
+  CHECK(fill.red == .16 && fill.green == .72 && fill.blue == .35 &&
+        fill.alpha == 1);
+
+  h.color = RM_COLOR_HIGHLIGHT;
+  h.argb = 0xff12ab34;
+  OK(rmr_lines_highlight_color(&h, &fill, nullptr));
+  CHECK(fill.red == 0x12 / 255.0 && fill.green == 0xab / 255.0 &&
+        fill.blue == 0x34 / 255.0 && fill.alpha == 1);
+
+  h.color = RM_COLOR_YELLOW;
+  h.argb = 0xff000001;
+  OK(rmr_lines_highlight_color(&h, &fill, nullptr));
+  CHECK(fill.red == 0 && fill.green == 0 && fill.blue == 1.0 / 255 &&
+        fill.alpha == 1);
+}
+
+/* Runs the highlight color case, then pins rmr_lines_style, outlines and plans
+ * for strokes of each pen tool. */
 int main(void) {
+  highlight_colors();
   rm_stroke_point points[] = {{.x = -10, .y = 10, .width = 40, .pressure = 128},
                               {.x = 10, .y = 20, .width = 40, .pressure = 128}};
   rm_stroke stroke = {.tool = RM_TOOL_MARKER_2,
@@ -43,6 +79,10 @@ int main(void) {
   CHECK(style.eraser);
   stroke.tool = RM_TOOL_HIGHLIGHTER_1;
   stroke.has_argb = true;
+  stroke.argb = 0xff000000;
+  OK(rmr_lines_style(&stroke, &style, nullptr));
+  CHECK(style.color.red == 0 && style.color.green == 0 &&
+        style.color.blue == 0 && style.color.alpha == 1);
   stroke.argb = 0x40211e1c;
   OK(rmr_lines_style(&stroke, &style, nullptr));
   CHECK(style.color.alpha == 64.0 / 255 && style.color.red == 33.0 / 255);
@@ -140,8 +180,11 @@ int main(void) {
     OK(rmr_apple_bitmap(plan, 2, (rmr_color){1, 1, 1, 1}, nullptr, nullptr,
                         nullptr, &bitmap, nullptr));
     bool ink = false;
+
     for (size_t i = 0; i < bitmap.stride * bitmap.height; i += 4)
+
       if (bitmap.pixels[i] < 255) ink = true;
+
     CHECK(ink);
     rmr_bitmap_free(&bitmap);
 

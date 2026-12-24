@@ -20,22 +20,29 @@
 #define SHEETS_SVG rmr_linux_svg
 #endif
 
+/* Smoke test of the installed package: builds the marks and the plan of an
+ * empty page, renders the plan to a PDF and an SVG, and returns a different
+ * non-zero code for each step that fails. */
 int main(void) {
   rm_page page = {0};
   rmr_page_marks* marks = nullptr;
+
   if (PAGE_MARKS(&page, (rmr_point){100, 100}, (rmr_rect){0, 0, 100, 100},
                  (rm_str){0}, nullptr, nullptr, &marks, nullptr) != RMR_OK)
     return 1;
+
   int result = !rmm_page_is_empty(rmr_page_marks_view(marks));
   rmr_page_marks_free(marks);
 
   rmr_plan* plan = nullptr;
+
   if (PAGE_PLAN(&page, (rmr_point){100, 100}, RMR_EDGE_RIBBON, 0, nullptr,
                 nullptr, nullptr, &plan, nullptr) != RMR_OK)
     return 2;
 
   const rmr_plan* plans[] = {plan};
   rmr_buffer pdf = {0};
+
   if (PLANS_PDF(plans, 1, 1, nullptr, nullptr, nullptr, &pdf, nullptr) !=
       RMR_OK)
     result = 3;
@@ -44,6 +51,7 @@ int main(void) {
 
   rmr_sheet sheet = {100, 100, {1, 0, 0, -1, 50, 100}};
   rmr_svg_pages svg = {0};
+
   if (!result && (SHEETS_SVG(plans, &sheet, 1, 0, nullptr, nullptr, nullptr,
                              &svg, nullptr) != RMR_OK ||
                   svg.count != 1))

@@ -17,6 +17,8 @@
     }                                                         \
   } while (0)
 #define OK(x) CHECK((x) == RMR_OK)
+/* Builds a one-draw plan that fills a 20 by 20 square left of the origin with
+ * the color and blend. */
 static inline rmr_plan* rectangle(rmr_color color, rmr_blend blend) {
   rmr_element path[] = {{.kind = RMR_MOVE, .end = {-20, 5}},
                         {.kind = RMR_LINE, .end = {0, 5}},

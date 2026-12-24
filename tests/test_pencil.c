@@ -5,6 +5,7 @@
 #include "rmr_internal.h"
 #include "test.h"
 
+/* Unit raster stub that draws nothing. */
 static rmr_status unused(void* c, const rmr_unit_span* s, size_t n, rmr_rect b,
                          size_t w, size_t h, uint8_t* p, size_t stride) {
   (void)c;
@@ -19,6 +20,8 @@ static rmr_status unused(void* c, const rmr_unit_span* s, size_t n, rmr_rect b,
   return RMR_ERR_BACKEND;
 }
 
+/* Pins that for every grain from stamp to scratch the mask is 128 by 128 and
+ * identical with and without a unit raster. */
 int main(void) {
   rmr_grain_point points[] = {{-128, 32, 128, 0, 0}, {128, 32, 128, 0, 0}};
   rmr_rect box = {0, 0, 64, 64};
@@ -38,15 +41,19 @@ int main(void) {
 
   OK(rmr_grain_mask(points, 2, RMR_GRAIN_BRISTLE, box, nullptr, nullptr, &mask,
                     nullptr));
+
   for (size_t i = 0; i < mask.stride * mask.height; i++)
     CHECK(mask.bytes[i] == 255);
+
   rmr_mask_free(&mask);
 
   points[0].pressure = points[1].pressure = 255;
   OK(rmr_grain_mask(points, 2, RMR_GRAIN_BRISTLE, box, nullptr, nullptr, &mask,
                     nullptr));
+
   for (size_t i = 0; i < mask.stride * mask.height; i++)
     CHECK(mask.bytes[i] == 0);
+
   rmr_mask_free(&mask);
 
   for (size_t i = 0; i < 2; i++) {

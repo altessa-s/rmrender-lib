@@ -165,6 +165,7 @@ static rmr_plan* erased_scene(const rmr_mask* grain, bool only_kept) {
   rmr_draw d[4] = {
       {.path = {box, 5}, .mode = RMR_FILL, .color = {.9, .2, .1, 1}}};
   size_t count = 1;
+
   if (!only_kept) {
     d[count++] = (rmr_draw){.path = {area, 5},
                             .mode = RMR_FILL,
@@ -175,6 +176,7 @@ static rmr_plan* erased_scene(const rmr_mask* grain, bool only_kept) {
     d[count++] =
         (rmr_draw){.mode = RMR_FILL, .color = {.1, .1, .1, .9}, .mask = m};
   }
+
   d[count++] = (rmr_draw){.path = {area, 5},
                           .mode = RMR_FILL,
                           .color = {.1, .1, .1, 1},
@@ -192,6 +194,7 @@ static rmr_plan* erased_scene(const rmr_mask* grain, bool only_kept) {
 static void erased(const char* tool, const rmr_mask* grain) {
   rmr_sheet sheet = {800, 600, {2, 0, 0, -2, 400, 600}};
   rmr_bitmap native_bitmaps[2] = {0}, drawn[2] = {0};
+
   for (size_t i = 0; i < 2; i++) {
     rmr_plan* plan = erased_scene(grain, i);
     OK(native(bitmap_on_sheet)(plan, &sheet, (rmr_color){1, 1, 1, 1}, nullptr,
@@ -208,12 +211,15 @@ static void erased(const char* tool, const rmr_mask* grain) {
   CHECK(native_bitmaps[0].stride == native_bitmaps[1].stride &&
         native_bitmaps[0].height == native_bitmaps[1].height);
   size_t differing = 0;
+
   for (size_t i = 0; i < native_bitmaps[0].stride * native_bitmaps[0].height;
        i += 4)
     differing += memcmp(native_bitmaps[0].pixels + i,
                         native_bitmaps[1].pixels + i, 4) != 0;
+
   if (differing)
     fprintf(stderr, "erased bitmap: %zu pixels differ\n", differing);
+
   CHECK(!differing);
 
   svg_difference d = svg_compare(&drawn[1], &drawn[0]);
@@ -227,8 +233,11 @@ static void erased(const char* tool, const rmr_mask* grain) {
   }
 }
 
+/* Skips with code 77 when no SVG rasterizer is installed, otherwise rasterizes
+ * the SVG output and compares it with the backend's own raster. */
 int main(int argc, char** argv) {
   const char* tool = svg_rasterizer();
+
   if (!tool) {
     puts("no SVG rasterizer (rsvg-convert or resvg); skipped");
     return 77;
@@ -268,6 +277,7 @@ int main(int argc, char** argv) {
   erased(tool, &grain);
 
   const char* keep = getenv("RMR_SVG_KEEP");
+
   if (keep && *keep) {
     FILE* f = fopen(keep, "wb");
     CHECK(f && fwrite(pages.pages[0].bytes, 1, pages.pages[0].size, f) ==

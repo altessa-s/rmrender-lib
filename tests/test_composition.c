@@ -5,25 +5,32 @@
 #include "rmr_internal.h"
 #include "test.h"
 
+/* Backend begin stub that accepts the viewport. */
 static rmr_status begin(void* ctx, rmr_rect v) {
   (void)v;
   (*(int*)ctx)++;
   return RMR_OK;
 }
 
+/* Backend draw stub that accepts every draw. */
 static rmr_status draw(void* ctx, const rmr_draw* d) {
   (void)ctx;
   (void)d;
   return RMR_OK;
 }
 
+/* Backend end stub that accepts the end of the plan. */
 static rmr_status end(void* ctx) {
   (void)ctx;
   return RMR_OK;
 }
 
+/* Backend abort stub that does nothing. */
 static void abort_draw(void* ctx) { (void)ctx; }
 
+/* Pins that rmr_plan_create copies the erasers of a draw, so later edits of the
+ * source path do not reach the plan, and that a grouped draw with erasers
+ * executes on a backend that offers fill and darken. */
 int main(void) {
   rmr_plan* base = rectangle((rmr_color){0, 0, 0, 1}, RMR_BLEND_NORMAL);
   rmr_element cut[] = {{.kind = RMR_MOVE, .end = {-2, 0}},
@@ -68,6 +75,7 @@ int main(void) {
 
   rmr_plan_free(plan);
   plan = nullptr;
+
   for (size_t failure = 0; failure < 4; failure++) {
     rmr_test_fail_after(failure);
     CHECK(rmr_plan_create(&d, 1, viewport, nullptr, &plan, nullptr) ==

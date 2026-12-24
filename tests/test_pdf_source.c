@@ -7,6 +7,8 @@
 
 #include "test.h"
 
+/* Builds a one-page PDF with Core Graphics, with a URL link on the page, and
+ * pins how the source PDF reader reports the page and its link. */
 int main(void) {
   CFMutableDataRef bytes = CFDataCreateMutable(kCFAllocatorDefault, 0);
   CGDataConsumerRef consumer = CGDataConsumerCreateWithCFData(bytes);
@@ -71,6 +73,7 @@ int main(void) {
   OK(rmr_plan_create(nullptr, 0, (rmr_rect){0, 0, 100, 200}, nullptr, &empty,
                      nullptr));
   rmr_pdf_page pages[2];
+
   for (size_t i = 0; i < 2; i++)
     pages[i] = (rmr_pdf_page){.marks = empty,
                               .sheet = {100, 200, {1, 0, 0, -1, 0, 200}},
@@ -123,6 +126,7 @@ int main(void) {
   rmr_element* path = calloc(POINTS, sizeof *path);
   CHECK(path);
   uint32_t seed = 123456789;
+
   for (size_t i = 0; i < POINTS; i++) {
     seed = 1664525u * seed + 1013904223u;
     double x = (double)(seed & 0xffffff) / 16777216.0 * 100;
@@ -130,6 +134,7 @@ int main(void) {
     double y = (double)(seed & 0xffffff) / 16777216.0 * 200;
     path[i] = (rmr_element){.kind = i ? RMR_LINE : RMR_MOVE, .end = {x, y}};
   }
+
   rmr_draw draw = {.path = {path, POINTS},
                    .mode = RMR_STROKE,
                    .color = {0, 0, 0, 1},

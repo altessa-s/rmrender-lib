@@ -9,6 +9,8 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <rmrender/apple.h>
 
+/* Renders a plan to a one-scale bitmap on the given background with the Apple
+ * backend. */
 static rmr_bitmap render(rmr_plan* p, rmr_color background) {
   rmr_bitmap b = {0};
   OK(rmr_apple_bitmap(p, 1, background, nullptr, nullptr, nullptr, &b,
@@ -16,10 +18,13 @@ static rmr_bitmap render(rmr_plan* p, rmr_color background) {
   return b;
 }
 
+/* Returns the alpha byte of the pixel at (x, y). */
 static unsigned int alpha(rmr_bitmap b, size_t x, size_t y) {
   return b.pixels[y * b.stride + x * 4 + 3];
 }
 
+/* Writes the plan to a one-page PDF with the Apple backend and returns the
+ * alpha of its rendered page. */
 static unsigned int pdf_alpha(rmr_plan* p) {
   const rmr_plan* pages[] = {p};
   rmr_buffer pdf = {0};
@@ -50,11 +55,13 @@ static unsigned int pdf_alpha(rmr_plan* p) {
   return value;
 }
 
+/* Cancel callback that returns true on its third poll. */
 static bool cancel_group(void* context) {
   return ++*(unsigned int*)context == 3;
 }
 #endif
 
+/* Builds the plan of the strokes on a 64x64 viewport. */
 static rmr_plan* plan_for(rm_stroke* strokes, size_t count) {
   rmr_plan* p = nullptr;
   OK(rmr_lines_plan(strokes, count, (rmr_rect){-32, 0, 64, 64}, nullptr, &p,
@@ -62,6 +69,8 @@ static rmr_plan* plan_for(rm_stroke* strokes, size_t count) {
   return p;
 }
 
+/* Pins how an eraser stroke cuts an ink stroke in the rendered bitmap and PDF,
+ * including cancellation in the middle of a group. */
 int main(void) {
   rm_stroke_point horizontal[] = {
       {.x = -20, .y = 20, .width = 40, .pressure = 128},
@@ -184,6 +193,32 @@ int main(void) {
 #endif
   rmr_plan_free(p);
 
+  // A skipped fragment cannot supply the next fragment's group opacity.
+  rm_stroke_point stationary[] = {horizontal[0], horizontal[0], horizontal[0]};
+  fragments[0].points = stationary;
+  fragments[0].point_count = 3;
+  p = plan_for(fragments, 2);
+  CHECK(!rmr_plan_draw(p, 0)->path.count && rmr_plan_draw(p, 1)->group &&
+        rmr_plan_draw(p, 1)->group_alpha == .25098);
+  rmr_plan_free(p);
+
+  rm_stroke gap[] = {shader, fragments[0], shader};
+
+  for (size_t n = 1; n <= 3; n++) {
+    gap[1].point_count = n;
+    p = plan_for(gap, 3);
+    CHECK(!rmr_plan_draw(p, 1)->path.count &&
+          rmr_plan_draw(p, 0)->group == rmr_plan_draw(p, 2)->group);
+#ifdef RMRENDER_TEST_APPLE
+    b = render(p, (rmr_color){0});
+    CHECK(alpha(b, 32, 20) >= 63 && alpha(b, 32, 20) <= 65);
+    rmr_bitmap_free(&b);
+    CHECK(pdf_alpha(p) >= 63 && pdf_alpha(p) <= 65);
+#endif
+    rmr_plan_free(p);
+  }
+
+  fragments[0] = shader;
   fragments[1].source_id.counter = 43;
   p = plan_for(fragments, 2);
   CHECK(rmr_plan_draw(p, 0)->group != rmr_plan_draw(p, 1)->group);
@@ -219,7 +254,9 @@ int main(void) {
   rm_stroke crowded[20];
   rm_stroke_point far[] = {{.x = 1000, .y = 0, .width = 4},
                            {.x = 1000, .y = 40, .width = 4}};
+
   for (size_t i = 0; i < 10; i++) crowded[i] = ink;
+
   for (size_t i = 10; i < 20; i++) {
     crowded[i] = eraser;
     crowded[i].points = far;

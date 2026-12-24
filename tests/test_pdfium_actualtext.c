@@ -25,6 +25,8 @@ static const struct {
     {"FEFFD83DDE00", {0x1f600}, 1},
 };
 
+/* Builds a one-page PDF whose text carries an ActualText entry with the given
+ * hex string. */
 static fixture actual_text(const char* hex) {
   fixture f = {0};
   add(&f, "%%PDF-1.7\n");
@@ -45,17 +47,22 @@ static fixture actual_text(const char* hex) {
 
   size_t x = f.n;
   add(&f, "xref\n0 6\n0000000000 65535 f \n");
+
   for (unsigned i = 1; i < 6; i++) add(&f, "%010zu 00000 n \n", f.offsets[i]);
+
   add(&f, "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n", x);
 
   return f;
 }
 
+/* Loads one PDF per ActualText case into PDFium and checks that the entry is
+ * still there. */
 int main(void) {
   (void)source;
   FPDF_InitLibrary();
 
   bool missing = false;
+
   for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
     fixture f = actual_text(cases[i].hex);
     FPDF_DOCUMENT doc = FPDF_LoadMemDocument64(f.bytes, f.n, nullptr);
@@ -68,6 +75,7 @@ int main(void) {
     CHECK(raw_count >= 0 && raw_count <= 32);
     unsigned scalars[32] = {0};
     int count = 0;
+
     for (int k = 0; k < raw_count; k++) {
       unsigned c = FPDFText_GetUnicode(text, k);
 #ifdef _WIN32
@@ -81,27 +89,35 @@ int main(void) {
       CHECK(c <= 0x10ffff && !(c >= 0xd800 && c <= 0xdfff));
       scalars[count++] = c;
     }
+
     bool correct = count == (int)cases[i].count;
+
     for (int k = 0; correct && k < count; k++)
       correct = scalars[k] == cases[i].codepoints[k];
+
     if (!correct) {
       /* Accept as a known missing capability only the exact upstream
        * behavior: BMP characters survive, supplementary scalars vanish. */
       int k = 0;
+
       for (size_t j = 0; j < cases[i].count; j++)
+
         if (cases[i].codepoints[j] < 0x10000) {
           CHECK(k < count && scalars[k] == cases[i].codepoints[j]);
           k++;
         }
+
       CHECK(k == count);
       missing = true;
     }
+
     FPDFText_ClosePage(text);
     FPDF_ClosePage(page);
     FPDF_CloseDocument(doc);
   }
 
   FPDF_DestroyLibrary();
+
   if (missing) {
     fputs(
         "PDFium drops non-BMP ActualText; rebuild with "
@@ -109,5 +125,6 @@ int main(void) {
         stderr);
     return 77;
   }
+
   return 0;
 }

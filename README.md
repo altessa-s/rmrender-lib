@@ -68,7 +68,7 @@ cmake --install build --prefix "$PWD/stage"
 | `RMRENDER_LTO` | `ON` | Link-time optimization for optimized shared builds |
 | `RMRENDER_BUILD_APPLE` | on with an Apple SDK | Build the CoreGraphics/CoreText backend |
 | `RMRENDER_BUILD_CAIRO` | `OFF` | Build the Cairo/Pango/PDFium backend on Linux, macOS or Windows (needs `RMRENDER_BUILD_APPLE=OFF`) |
-| `RMRENDER_BUILD_LINUX` | `OFF` | Same as `RMRENDER_BUILD_CAIRO` |
+| `RMRENDER_BUILD_LINUX` | `OFF` | Deprecated alias of `RMRENDER_BUILD_CAIRO` |
 | `RMRENDER_BUILD_RMLINES` | `OFF` | Build the RMLines adapter |
 | `RMRENDER_BUILD_RMDOC` | `OFF` | Build the RMDoc adapter (needs RMLines) |
 | `RMRENDER_BUILD_RMMARKS` | `OFF` | Build the RMMarks adapter (needs RMLines and a backend) |
@@ -310,7 +310,7 @@ There are two ways to put marks on an imported PDF:
 
 An incremental update leaves existing signed byte ranges intact, so an approval
 signature can still verify for its own revision. The appended revision is
-**not signed**, and the library does not validate certificates, signature
+not signed, and the library does not validate certificates, signature
 policies or permissions.
 
 Each page's marks are planned as the page is drawn and freed after it, so a
@@ -329,8 +329,7 @@ the same for `rmr_linux_`) taking an `rmr_pdf_options` from
 defaults. Its `grain` field picks how grained ink (pencils, brushes,
 ballpoints) is drawn. `RMR_PDF_GRAIN_MASK`, the default, puts each stroke's
 grain stencil straight on the page under its outline clip. `RMR_PDF_GRAIN_GROUP`
-gives each opaque stroke a transparency group of its own, as the Cairo backend
-did up to 1.4: about twice the bytes, and most viewers draw the stroke edges
+gives each opaque stroke a transparency group of its own: about twice the bytes, and most viewers draw the stroke edges
 lighter. The Apple backend draws the mask way either way and accepts both.
 
 Its `decimals` field (0 by default) trades precision for size on the Apple
@@ -342,11 +341,11 @@ PDFs keep full precision for the marks from the first of them to the last,
 and the Cairo backend ignores the field. Callers built against the first version of
 `rmr_pdf_options`, without the field, get the default.
 
-Its `unreadable` field says what the document exports do with an **unreadable
-page**: one whose `.rm` file is in the archive but does not parse (truncated,
+Its `unreadable` field says what the document exports do with an unreadable
+page: one whose `.rm` file is in the archive but does not parse (truncated,
 malformed, or of a version RMLines does not read). A listed page with no `.rm`
 file is not one: the tablet writes none for a page nobody wrote on, and it is
-drawn as an empty page on its template, as always.
+drawn as an empty page on its template.
 
 | `rmr_unreadable_policy` | Notebook page | Page over an imported PDF |
 |---|---|---|
@@ -364,7 +363,7 @@ in page order, before it is drawn or before a strict export fails with it.
 read the same fields for SVG, and `rmr_archive_document_read_page` answers an
 unreadable page as an empty one, with the status its parsing failed with.
 Allocation failures and limits fail the export whatever the policy. Callers
-built against an earlier `rmr_pdf_options` get `STRICT`, as before.
+built against an earlier `rmr_pdf_options` get `STRICT`.
 
 Set `progress` and `progress_context` in `rmr_pdf_options` for synchronous
 progress on the calling thread in every `rmr_apple_document_pdf*` and
@@ -419,13 +418,13 @@ no longer takes memory. A fresh export writes each page once it is deflated and
 the page tree, outline and cross-reference table at the end; on the Apple
 backend CoreGraphics' share of the file (source pages, text, images and
 whatever else it draws) is still collected until its context closes and
-written after the ink. A preserving export holds its overlays, as before, then
+written after the ink. A preserving export holds its overlays, then
 writes the original file followed by the update; a recomposed export keeps its
 intermediate files in memory and writes the final rewrite as it goes.
 
 A `write` returning anything but `RMR_OK` stops the export with that status
 and the message "PDF output write failed"; `write` is not called again.
-Cancellation works as before. On any failure the output has received part of
+On any failure the output has received part of
 a file, so write to a temporary file and rename it once the export succeeds.
 `maximum_pdf_bytes` still bounds the whole file (and the inputs and
 intermediates it always bounded), so raise it for files beyond its default
@@ -446,7 +445,7 @@ rmr_status s = rmr_apple_document_pdf_to_output(
 
 ## SVG output
 
-Version 1.2.0 adds SVG output. Each page becomes one standalone SVG 1.1
+Each page becomes one standalone SVG 1.1
 document in an owned buffer, sized to its `rmr_sheet` like the PDF and bitmap
 paths: the sheet's units are PDF points, so `width`/`height` are written in
 `pt` and the `viewBox` spans the sheet, which clips the page. The writer is in
@@ -559,8 +558,7 @@ geometry and resolution.
 
 ## Validation
 
-With every component enabled, `check` runs 49 suites with the Apple backend
-and 57 with the Cairo backend: geometry, the backend lifecycle, invalid inputs,
+With every component enabled, `check` covers geometry, the backend lifecycle, invalid inputs,
 grain masks, allocation failure injected at each allocation, templates and JSON
 decoding, hostile and incremental PDFs, page selection and rewriting, bitmap,
 PDF, SVG and text output, Unicode layout, page composition, archives, full
@@ -625,18 +623,18 @@ needs only the system frameworks and zlib.
 
 ## Bindings
 
-- **[rmrender-swift](https://github.com/altessa-s/rmrender-swift)** — the same
+- **[rmrender-swift](https://github.com/altessa-s/rmrender-swift)**: the same
   renderer as a Swift package for Apple platforms.
-- **[rmrender-go](https://github.com/altessa-s/rmrender-go)** — Go bindings over
+- **[rmrender-go](https://github.com/altessa-s/rmrender-go)**: Go bindings over
   this library.
 
 ## See also
 
-- **[rmlines-lib](https://github.com/altessa-s/rmlines-lib)** — the `.rm` v6
+- **[rmlines-lib](https://github.com/altessa-s/rmlines-lib)**: the `.rm` v6
   page format: pages, strokes, typed text and highlights, read and written.
-- **[rmdoc-lib](https://github.com/altessa-s/rmdoc-lib)** — the `.rmdoc`
+- **[rmdoc-lib](https://github.com/altessa-s/rmdoc-lib)**: the `.rmdoc`
   container a document and its pages travel in.
-- **[rmmarks-lib](https://github.com/altessa-s/rmmarks-lib)** — which words a
+- **[rmmarks-lib](https://github.com/altessa-s/rmmarks-lib)**: which words a
   highlight covers, and how OCR from cropped strips returns to the page.
 
 ## Acknowledgements

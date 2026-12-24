@@ -17,6 +17,8 @@ from pathlib import Path
 import shutil
 import subprocess
 import tarfile
+import time
+import urllib.error
 import urllib.request
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -75,6 +77,19 @@ def run(command, cwd=None):
     print(' '.join(map(str, command)), flush=True)
     subprocess.run(list(map(str, command)), cwd=cwd, env=env, check=True)
 
+def download(url):
+    """Returns the bytes at url, retrying a few times with growing pauses,
+    because release hosts sometimes time out from CI runners."""
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(url, timeout=120) as response:
+                return response.read(128 * 1024 * 1024 + 1)
+        except (urllib.error.URLError, TimeoutError) as error:
+            if attempt == 3:
+                raise
+            print(f'{url}: {error}; retrying', flush=True)
+            time.sleep(15 * (attempt + 1))
+
 def prepare(name):
     spec = pins[name]
     archive = work / (name + '-' + spec['version'] + '.archive')
@@ -84,8 +99,7 @@ def prepare(name):
                 shutil.copyfile(candidate, archive)
                 break
     if not archive.exists():
-        with urllib.request.urlopen(spec['url'], timeout=60) as response:
-            data = response.read(128 * 1024 * 1024 + 1)
+        data = download(spec['url'])
         if hashlib.sha256(data).hexdigest() != spec['sha256']:
             raise SystemExit(name + ': archive checksum mismatch')
         archive.write_bytes(data)

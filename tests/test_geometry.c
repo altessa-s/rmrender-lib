@@ -4,6 +4,9 @@
 
 #include "test.h"
 
+/* Pins rmr_outline on strokes of three, one and two points: the outline is
+ * finite, starts with a move and ends closed, and a single point draws nothing.
+ */
 int main(void) {
   rmr_sample points[] = {{{0, 0}, 12}, {{100, 0}, 24}, {{101, 80}, 18}};
   rmr_path p = {0};
@@ -11,8 +14,10 @@ int main(void) {
                  nullptr));
   CHECK(p.count > 20 && p.elements[0].kind == RMR_MOVE &&
         p.elements[p.count - 1].kind == RMR_CLOSE);
+
   for (size_t i = 0; i < p.count; i++)
     CHECK(isfinite(p.elements[i].end.x) && isfinite(p.elements[i].end.y));
+
   rmr_path_free(&p);
 
   OK(rmr_outline(points, 1, RMR_CAP_ROUND, RMR_JOIN_ROUND, nullptr, &p,
@@ -25,7 +30,9 @@ int main(void) {
   rmr_path_free(&p);
 
   rmr_sample line[1000];
+
   for (size_t i = 0; i < 1000; i++) line[i] = (rmr_sample){{(double)i, 0}, 10};
+
   OK(rmr_outline(line, 1000, RMR_CAP_BUTT, RMR_JOIN_ROUND, nullptr, &p,
                  nullptr));
   CHECK(p.count < 250);

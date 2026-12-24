@@ -11,6 +11,8 @@
 #include "test.h"
 #include "test_paths.h"
 
+/* Emoji sequences of growing complexity: single code points, skin tones, flags,
+ * ZWJ families and keycaps. */
 static const char* samples[] = {"😀",
                                 "👍🏽",
                                 "🇫🇷",
@@ -23,14 +25,19 @@ static const char* samples[] = {"😀",
                                 "*️⃣",
                                 "9️⃣"};
 
+/* Shapes each emoji sample at three sizes after plain, Latin and Hebrew context
+ * text, and checks the shaped result. */
 static void shaping(rmr_linux_fonts* fonts) {
   const double sizes[] = {16, 32, 64};
   const char* contexts[] = {"%s", "x %s", "ש %s"};
   rmr_limits limits = rmr_limits_default();
 
   for (size_t i = 0; i < sizeof samples / sizeof *samples; i++)
+
     for (size_t size = 0; size < 3; size++)
+
       for (unsigned style = 0; style < 4; style++)
+
         for (size_t context = 0; context < 3; context++) {
           char sample[128];
           int length =
@@ -47,6 +54,7 @@ static void shaping(rmr_linux_fonts* fonts) {
 
           PangoLayoutLine* line = pango_layout_get_line_readonly(layout, 0);
           size_t visible = 0;
+
           for (GSList* it = line->runs; it; it = it->next) {
             PangoGlyphItem* run = it->data;
             PangoFontDescription* desc =
@@ -55,7 +63,9 @@ static void shaping(rmr_linux_fonts* fonts) {
                 !strcmp(pango_font_description_get_family(desc), "Noto Emoji");
             CHECK(emoji || context != 0);
             pango_font_description_free(desc);
+
             if (!emoji) continue;
+
             for (int g = 0; g < run->glyphs->num_glyphs; g++)
               visible += run->glyphs->glyphs[g].glyph != PANGO_GLYPH_EMPTY;
           }
@@ -65,6 +75,8 @@ static void shaping(rmr_linux_fonts* fonts) {
         }
 }
 
+/* Shapes the sequence woman, zero-width joiner, grinning face at size 32 and
+ * checks the resulting Pango layout. */
 static void composite_cluster(rmr_linux_fonts* fonts) {
   const char* text = "👩‍😀";
   PangoLayout* layout = rmr_pango_layout(fonts, (rm_str){text, strlen(text)},
@@ -79,6 +91,7 @@ static void composite_cluster(rmr_linux_fonts* fonts) {
 
   PangoGlyphItem* run = line->runs->data;
   size_t visible = 0;
+
   for (int i = 0; i < run->glyphs->num_glyphs; i++) {
     CHECK(run->glyphs->log_clusters[i] == 0);
     visible += run->glyphs->glyphs[i].glyph != PANGO_GLYPH_EMPTY;
@@ -88,6 +101,7 @@ static void composite_cluster(rmr_linux_fonts* fonts) {
   g_object_unref(layout);
 }
 
+/* Lays out a paragraph of twenty emoji and checks it against the limits. */
 static void emoji_limits(const rmr_linux_fonts* fonts) {
   const char* sample = "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀";
   rm_paragraph p = {.text = {sample, strlen(sample)}};
@@ -115,6 +129,8 @@ static void emoji_limits(const rmr_linux_fonts* fonts) {
   rmr_linux_layout_free(layout);
 }
 
+/* Draws mixed emoji strings to a PDF and checks them, rendering with the
+ * preview tool when argv[2] gives one. */
 static void pdf_roundtrip(const rmr_linux_fonts* fonts, const char* preview) {
   const char* mixed[] = {"👍👍🏽👍🏿👍🏽", "👍🏽👍👍🏿👍",  "🇫🇷🇩🇪🇫🇷",
                          "A👍🏽B🇫🇷C",      "A👩‍😀B", "x😀y❤️z",
@@ -140,6 +156,7 @@ static void pdf_roundtrip(const rmr_linux_fonts* fonts, const char* preview) {
     OK(rmr_linux_layout_create(&block, page_width, fonts, nullptr, &layout,
                                nullptr));
     rmr_plan* plan = nullptr;
+
     if (i == 0) {
       rmr_limits small = rmr_limits_default();
       small.maximum_plan_bytes = 1;
@@ -147,6 +164,7 @@ static void pdf_roundtrip(const rmr_linux_fonts* fonts, const char* preview) {
                                   &small, &plan, nullptr) == RMR_ERR_LIMIT);
       CHECK(!plan);
     }
+
     OK(rmr_linux_layout_plan(layout, (rmr_rect){0, 0, page_width, 100}, nullptr,
                              &plan, nullptr));
     rmr_linux_layout_free(layout);
@@ -185,21 +203,28 @@ static void pdf_roundtrip(const rmr_linux_fonts* fonts, const char* preview) {
     glong units = 0;
     char expected_text[256];
     size_t at = 0;
+
     for (const char* c = sample; *c; c++) {
       if (*c == '\n') expected_text[at++] = '\r';
+
       expected_text[at++] = *c;
     }
+
     expected_text[at] = 0;
 
     gunichar2* expected =
         g_utf8_to_utf16(expected_text, -1, nullptr, &units, nullptr);
     CHECK(expected);
+
     if (count != units + 1)
       fprintf(stderr, "emoji PDF case %zu: extracted %d units, expected %ld\n",
               i, count, units + 1);
+
     CHECK(count == units + 1);
+
     for (int c = 0; c < count; c++)
       CHECK(GUINT16_FROM_LE(extracted[c]) == expected[c]);
+
     double origin_x, origin_y;
     CHECK(FPDFText_GetCharOrigin(text, 0, &origin_x, &origin_y));
     CHECK(fabs(origin_x - 4) < .02 && fabs(origin_y - 66.4) < .02);
@@ -212,8 +237,11 @@ static void pdf_roundtrip(const rmr_linux_fonts* fonts, const char* preview) {
     unsigned char* bytes = FPDFBitmap_GetBuffer(bitmap);
     int stride = FPDFBitmap_GetStride(bitmap);
     size_t ink = 0;
+
     for (int y = 0; y < 100; y++)
+
       for (int x = 0; x < 160; x++) ink += bytes[y * stride + x * 4] < 240;
+
     CHECK(ink > 30);
 
     cairo_surface_t* image = cairo_image_surface_create_for_data(
@@ -232,42 +260,57 @@ static void pdf_roundtrip(const rmr_linux_fonts* fonts, const char* preview) {
 
   if (preview)
     CHECK(cairo_surface_write_to_png(sheet, preview) == CAIRO_STATUS_SUCCESS);
+
   cairo_destroy(cr);
   cairo_surface_destroy(sheet);
 }
 
+/* Font resolver state: the font directory, the failure mode to simulate and the
+ * bytes last returned. */
 typedef struct {
-  const char* directory;
-  unsigned mode;
-  rmr_buffer bytes;
+  const char* directory; /* The directory the fonts are read from. */
+  unsigned mode;         /* The failure mode to simulate. */
+  rmr_buffer bytes;      /* The bytes returned last. */
 } resolver;
 
+/* Font resolver that reads the requested font from the directory, or fails as
+ * the mode says. */
 static rmr_status resolve(void* context, const char* name,
                           rmr_asset_view* out) {
   resolver* r = context;
   rmr_buffer_free(&r->bytes);
+
   if (!strcmp(name, "NotoEmoji-Variable")) {
     if (r->mode == 1) return RMR_ERR_UNSUPPORTED;
+
     if (r->mode == 2) {
       *out = (rmr_asset_view){0};
       return RMR_OK;
     }
+
     if (r->mode == 3) {
       *out = (rmr_asset_view){(const uint8_t*)"bad", 3};
       return RMR_OK;
     }
+
     if (r->mode == 4) return RMR_ERR_BACKEND;
+
     if (r->mode == 5) {
       *out = (rmr_asset_view){(const uint8_t*)"bad", SIZE_MAX};
       return RMR_OK;
     }
   }
+
   rmr_status s = rmr_read_resource(r->directory, name, strlen(name), ".ttf",
                                    SIZE_MAX, &r->bytes);
+
   if (s == RMR_OK) *out = (rmr_asset_view){r->bytes.bytes, r->bytes.size};
+
   return s;
 }
 
+/* Creates the fonts from argv[1], runs the shaping, cluster, limit and PDF
+ * cases, then runs the font resolver in modes one to five. */
 int main(int argc, char** argv) {
   argv = test_arguments(argc, argv);
   CHECK(argc == 2 || argc == 3);
@@ -287,6 +330,7 @@ int main(int argc, char** argv) {
     rmr_status s =
         rmr_linux_fonts_create(resolve, &r, nullptr, &fonts, nullptr);
     rmr_buffer_free(&r.bytes);
+
     if (mode <= 2) {
       CHECK(s == RMR_OK && fonts && !fonts->has_emoji);
       double width;

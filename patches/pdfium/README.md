@@ -28,7 +28,7 @@ skip into a failure, so an unpatched SDK cannot pass as fixed.
 ## Reproducible SDK recipe
 
 Run `python3 scripts/build-pdfium.py --work /tmp/pdfium-build --output /path/to/sdk`.
-The recipe pins PDFium commit `43d55e429cf72c21e9a1e60475b50feefa16fda9`, depot_tools,
+The recipe pins PDFium commit `9469fd74d12d2ed03cbbf600962d95cb032bf7b9`, depot_tools,
 upstream SDK packaging patches and their SHA-256 checksums. Chromium's DEPS pins
 its dependencies and Clang. The SDK includes public headers, the shared library,
 license notices and `rmrender-pdfium.json` with source/patch/library hashes and
@@ -38,8 +38,7 @@ need support for executing Chromium's x86-64 compiler. Windows is not supported.
 The native system SDK/libc is still a build input; this is a pinned build recipe,
 not a promise of byte-identical binaries across different host toolchains.
 
-The rebuilt patched SDK passed the strict capability test on Linux ARM64 and
-macOS ARM64. The `Pinned renderer` CI workflow builds this SDK and requires the
+The `Pinned renderer` CI workflow builds this SDK and requires the capability
 test to pass, with no known-bug skip. `fetch-pdfium.py` intentionally continues
 to fetch the checksum-pinned **stock** SDK: those binaries remain unpatched.
 If replacing an SDK in an existing CMake build, clear cached `PDFium_LIBRARY`

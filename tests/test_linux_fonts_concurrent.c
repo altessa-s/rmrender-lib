@@ -22,23 +22,24 @@
 #include "test.h"
 #include "test_paths.h"
 
+/* How many threads create fonts at once and how many rounds they repeat. */
 enum { CREATORS = 6, ROUNDS = 2 };
 
 /* Creators released together to load the fonts in directory. */
 typedef struct {
-  GMutex lock;
-  GCond start;
-  int waiting;
-  const char* directory;
-  bool mixed;
+  GMutex lock;           /* Lock that guards the counter. */
+  GCond start;           /* Signalled when every creator has arrived. */
+  int waiting;           /* Number of creators waiting. */
+  const char* directory; /* The directory the fonts are read from. */
+  bool mixed;            /* Whether creators use different font sets. */
 } race;
 
 /* One creator's outcome. */
 typedef struct {
-  race* race;
-  rmr_status status;
-  rmr_error error;
-  double width;
+  race* race;        /* The race the creator takes part in. */
+  rmr_status status; /* The status the creator got. */
+  rmr_error error;   /* The error the creator got. */
+  double width;      /* The width the creator measured. */
 } creator;
 
 /* Interleaves text, grouped cuts and imported text PDFs across page workers.
@@ -91,9 +92,11 @@ static void mixed_pages(const rmr_plan* imported) {
   OK(rmr_pdf_pages(pdf.bytes, pdf.size, nullptr, geometry,
                    sizeof geometry / sizeof *geometry, &count, nullptr));
   CHECK(count == sizeof pages / sizeof *pages);
+
   for (size_t i = 0; i < count; i++)
     CHECK(geometry[i].has_media && geometry[i].media.width == 702 &&
           geometry[i].media.height == 200);
+
   rmr_buffer_free(&pdf);
   rmr_plan_free(letters);
   rmr_plan_free(vectors);
@@ -106,31 +109,40 @@ static void* create_concurrently(void* data) {
   creator* c = data;
   race* r = c->race;
   g_mutex_lock(&r->lock);
+
   if (++r->waiting == CREATORS) g_cond_broadcast(&r->start);
+
   while (r->waiting < CREATORS) g_cond_wait(&r->start, &r->lock);
+
   g_mutex_unlock(&r->lock);
 
   rmr_linux_fonts* fonts = nullptr;
   c->status = rmr_linux_fonts_create_directory(r->directory, nullptr, &fonts,
                                                &c->error);
+
   if (c->status == RMR_OK)
     c->status = rmr_linux_text_width((rm_str){"Hello", 5}, 32, RMR_FACE_SANS,
                                      false, false, false, fonts, nullptr,
                                      &c->width, &c->error);
+
   /* Exercise distinct sizes and variations, then embed the resulting fonts
    * in a PDF while other callers can be shaping or destroying their maps. */
   const char* sample = "Hello Привет العربية हिन्दी";
+
   for (int i = 0; i < 3 && c->status == RMR_OK; i++) {
     double width = 0;
     c->status = rmr_linux_text_width(
         (rm_str){sample, strlen(sample)}, 24 + 8 * i, (rmr_type_face)i, i == 1,
         i == 2, false, fonts, nullptr, &width, &c->error);
+
     if (c->status == RMR_OK && !(width > 0)) c->status = RMR_ERR_BACKEND;
   }
+
   rm_paragraph paragraph = {.text = {sample, strlen(sample)}};
   rm_text_block block = {.paragraphs = &paragraph, .paragraph_count = 1};
   rmr_linux_layout* layout = nullptr;
   rmr_plan* plan = nullptr;
+
   if (c->status == RMR_OK)
     c->status = rmr_linux_layout_create(&block, 702, fonts, nullptr, &layout,
                                         &c->error);
@@ -138,16 +150,19 @@ static void* create_concurrently(void* data) {
     c->status = rmr_linux_layout_plan(layout, (rmr_rect){0, 0, 702, 200},
                                       nullptr, &plan, &c->error);
   if (c->status == RMR_OK && r->mixed) mixed_pages(plan);
+
   rmr_plan_free(plan);
   rmr_linux_layout_free(layout);
   rmr_linux_fonts_free(fonts);
   return nullptr;
 }
 
+/* Font resolver state: the font directory, the bytes read and the number of
+ * calls. */
 typedef struct {
-  const char* directory;
-  char* bytes;
-  size_t calls;
+  const char* directory; /* The directory the fonts are read from. */
+  char* bytes;           /* The bytes returned last. */
+  size_t calls;          /* Number of calls. */
 } resolver;
 
 /* Measures on another thread so a callback holding the font lock deadlocks. */
@@ -175,11 +190,15 @@ static rmr_status resolve_while_measuring(void* context, const char* name,
   bool ok = g_file_get_contents(path, &r->bytes, &size, nullptr);
   g_free(path);
   g_free(filename);
+
   if (!ok) return RMR_ERR_UNSUPPORTED;
+
   *out = (rmr_asset_view){(const uint8_t*)r->bytes, size};
   return RMR_OK;
 }
 
+/* Pins that a resolver that is slow to answer does not hold up other threads
+ * that create or use fonts. */
 static void resolver_waits(const char* directory) {
   resolver r = {.directory = directory};
   rmr_linux_fonts* fonts = nullptr;
@@ -197,17 +216,22 @@ static void resolver_waits(const char* directory) {
 /* Removes the files in directory and then directory, as far as possible. */
 static void remove_directory(const char* directory) {
   GDir* dir = g_dir_open(directory, 0, nullptr);
+
   if (dir) {
     for (const char* name; (name = g_dir_read_name(dir));) {
       char* path = g_build_filename(directory, name, nullptr);
       g_unlink(path);
       g_free(path);
     }
+
     g_dir_close(dir);
   }
+
   g_rmdir(directory);
 }
 
+/* Creates fonts from several threads at once, with the mixed or resolver
+ * variant that argv[2] selects, and runs the waiting-resolver case. */
 int main(int argc, char** argv) {
   argv = test_arguments(argc, argv);
   CHECK(argc == 2 || argc == 3);
@@ -223,25 +247,32 @@ int main(int argc, char** argv) {
   bool mixed = argc == 3 && !strcmp(argv[2], "mixed");
   bool resolve = argc == 3 && !strcmp(argv[2], "resolver");
   CHECK(argc == 2 || mixed || resolve);
+
   if (resolve) resolver_waits(argv[1]);
+
   for (int round = 0; !resolve && round < ROUNDS; round++) {
     race r = {.directory = argv[1], .mixed = mixed};
     g_mutex_init(&r.lock);
     g_cond_init(&r.start);
     creator creators[CREATORS];
     GThread* threads[CREATORS];
+
     for (int i = 0; i < CREATORS; i++) {
       creators[i] = (creator){.race = &r};
       threads[i] = g_thread_new("fonts", create_concurrently, &creators[i]);
     }
+
     for (int i = 0; i < CREATORS; i++) g_thread_join(threads[i]);
+
     for (int i = 0; i < CREATORS; i++) {
       if (creators[i].status != RMR_OK)
         fprintf(stderr, "round %d, creator %d: status %d: %s\n", round, i,
                 (int)creators[i].status, creators[i].error.message);
+
       CHECK(creators[i].status == RMR_OK);
       CHECK(creators[i].width > 0 && creators[i].width == creators[0].width);
     }
+
     g_cond_clear(&r.start);
     g_mutex_clear(&r.lock);
   }
@@ -253,10 +284,12 @@ int main(int argc, char** argv) {
   size_t fonts = 0;
   GDir* dir = g_dir_open(cache, 0, nullptr);
   CHECK(dir);
+
   for (const char* name; (name = g_dir_read_name(dir));) {
     CHECK(g_str_has_suffix(name, ".ttf"));
     fonts++;
   }
+
   g_dir_close(dir);
   CHECK(fonts >= 13);
 #endif
@@ -274,10 +307,12 @@ int main(int argc, char** argv) {
    * then release the default map and Fontconfig's global caches for LSan. */
   PangoFontMap* map =
       pango_cairo_font_map_new_for_font_type(CAIRO_FONT_TYPE_FT);
+
   if (map) {
     (void)pango_fc_font_map_get_config(PANGO_FC_FONT_MAP(map));
     g_object_unref(map);
   }
+
   pango_cairo_font_map_set_default(nullptr);
   FcFini();
   test_fontconfig_free(fontconfig);

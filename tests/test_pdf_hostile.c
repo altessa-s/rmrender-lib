@@ -18,14 +18,18 @@
 #include <zlib.h>
 
 #include "rmr_internal.h"
+#include "rmr_pdf_edit.h"
 
+/* Growable PDF byte buffer that also records the offset and generation of each
+ * numbered object for the cross-reference table. */
 typedef struct {
-  char* b;
-  size_t n, cap;
-  size_t off[8192];
-  unsigned gen[8192];
+  char* b;            /* The bytes. */
+  size_t n, cap;      /* Length and allocated size. */
+  size_t off[8192];   /* Offset of each object. */
+  unsigned gen[8192]; /* Generation of each object. */
 } buf;
 
+/* Appends vsnprintf-style formatted text, growing the buffer. */
 static void addv(buf* f, const char* fmt, va_list a) {
   va_list c;
   va_copy(c, a);
@@ -35,7 +39,9 @@ static void addv(buf* f, const char* fmt, va_list a) {
 
   if (f->n + (size_t)n + 1 > f->cap) {
     size_t cap = f->cap ? f->cap : 65536;
+
     while (cap < f->n + (size_t)n + 1) cap *= 2;
+
     f->b = realloc(f->b, cap);
     assert(f->b);
     f->cap = cap;
@@ -45,6 +51,7 @@ static void addv(buf* f, const char* fmt, va_list a) {
   f->n += (size_t)n;
 }
 
+/* Appends printf-style formatted text, growing the buffer. */
 static void add(buf* f, const char* fmt, ...) {
   va_list a;
   va_start(a, fmt);
@@ -52,10 +59,13 @@ static void add(buf* f, const char* fmt, ...) {
   va_end(a);
 }
 
+/* Appends n raw bytes, growing the buffer. */
 static void raw(buf* f, const void* p, size_t n) {
   if (f->n + n + 1 > f->cap) {
     size_t cap = f->cap ? f->cap : 65536;
+
     while (cap < f->n + n + 1) cap *= 2;
+
     f->b = realloc(f->b, cap);
     assert(f->b);
     f->cap = cap;
@@ -65,6 +75,8 @@ static void raw(buf* f, const void* p, size_t n) {
   f->n += n;
 }
 
+/* Writes "id 0 obj", the formatted body and "endobj", and records where the
+ * object starts. */
 static void obj(buf* f, unsigned id, const char* fmt, ...) {
   f->off[id] = f->n;
   add(f, "%u 0 obj\n", id);
@@ -75,11 +87,15 @@ static void obj(buf* f, unsigned id, const char* fmt, ...) {
   add(f, "\nendobj\n");
 }
 
+/* Writes a cross-reference table of count entries from the recorded offsets,
+ * then the trailer with the extra text. */
 static void xref(buf* f, unsigned count, const char* extra) {
   size_t x = f->n;
   add(f, "xref\n0 %u\n0000000000 65535 f \n", count);
+
   for (unsigned i = 1; i < count; i++)
     add(f, "%010zu %05u %c \n", f->off[i], f->gen[i], f->off[i] ? 'n' : 'f');
+
   add(f, "trailer\n<< /Size %u /Root 1 0 R %s >>\nstartxref\n%zu\n%%%%EOF\n",
       count, extra, x);
 }
@@ -99,6 +115,7 @@ static buf overlay_pdf(void) {
   return f;
 }
 
+/* Returns the short name of a status for the probe report. */
 static const char* name(rmr_status s) {
   switch (s) {
     case RMR_OK:
@@ -116,6 +133,7 @@ static const char* name(rmr_status s) {
   }
 }
 
+/* Returns the wall-clock time in seconds. */
 static double now(void) {
   struct timespec t;
   timespec_get(&t, TIME_UTC);
@@ -125,14 +143,20 @@ static double now(void) {
 /* Whether the n bytes at hay contain the len bytes of needle. */
 static bool found(const void* hay, size_t n, const char* needle, size_t len) {
   const unsigned char* h = hay;
+
   for (size_t i = 0; len <= n && i <= n - len; i++)
+
     if (!memcmp(h + i, needle, len)) return true;
+
   return false;
 }
 
+/* Overlays a plan on the given page of the PDF in f, optionally replacing the
+ * page box, and returns the status. */
 static rmr_status run(buf* f, size_t page, rmr_limits* l, rmr_buffer* out,
                       rmr_error* e, bool replace_box) {
   static buf ov;
+
   if (!ov.n) ov = overlay_pdf();
 
   rmr_pdf_overlay o = {.page = page,
@@ -146,6 +170,7 @@ static rmr_status run(buf* f, size_t page, rmr_limits* l, rmr_buffer* out,
                              out, nullptr, e);
 }
 
+/* Prints the probe name, its status, the error message and the elapsed time. */
 static void report(const char* probe, rmr_status s, rmr_error* e, double secs) {
   printf("%s: %s (%s) %.3fs\n", probe, name(s), s == RMR_OK ? "" : e->message,
          secs);
@@ -165,6 +190,7 @@ static void hostile_c1(void) {
   /* Stream k's /Length is stream k+1: resolving one length requires the next.
    */
   unsigned last = 4 + CHAIN;
+
   for (unsigned k = 4; k < last; k++) {
     f.off[k] = f.n;
     add(&f,
@@ -196,7 +222,9 @@ static void hostile_c1(void) {
   obj(&g, 2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
   g.off[3] = g.n;
   add(&g, "3 0 obj\n<< /Type /Page /MediaBox [0 0 200 200] /X ");
+
   for (int i = 0; i < 200000; i++) add(&g, "[");
+
   add(&g, "\nendobj\n");
   xref(&g, 4, "");
 
@@ -218,12 +246,15 @@ static rmr_status hostile_h1(unsigned pages, size_t padding) {
   obj(&f, 1, "<< /Type /Catalog /Pages 2 0 R >>");
 
   buf kids = {0};
+
   for (unsigned i = 0; i < pages; i++) add(&kids, "%u 0 R ", 10 + i);
+
   obj(&f, 2, "<< /Type /Pages /Kids [%s] /Count %u >>", kids.b, pages);
 
   /* ObjStm payload: header, then objects; padding placed after the last object
    * as whitespace inside the final object's slice (valid). */
   buf hdr = {0}, body = {0};
+
   for (unsigned i = 0; i < pages; i++) {
     add(&hdr, "%u %zu ", 10 + i, body.n);
     add(&body, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\n");
@@ -256,8 +287,10 @@ static rmr_status hostile_h1(unsigned pages, size_t padding) {
   unsigned self = 10 + pages;
   size_t xs = f.n;
   buf rows = {0};
+
   for (unsigned i = 0; i < size; i++) {
     uint8_t r[7] = {0};
+
     if (i == 1 || i == 2 || i == 3 || i == self) {
       size_t at = i == self ? xs : f.off[i];
       r[0] = 1;
@@ -271,6 +304,7 @@ static rmr_status hostile_h1(unsigned pages, size_t padding) {
       r[5] = (uint8_t)((i - 10) >> 8);
       r[6] = (uint8_t)(i - 10);
     }
+
     raw(&rows, r, 7);
   }
 
@@ -353,6 +387,7 @@ static void hostile_h2(void) {
     bool visible = found(tail, n, "/Visible", 8);
     assert(!shadow && visible);
   }
+
   assert(s == RMR_OK);
 
   rmr_buffer_free(&out);
@@ -368,16 +403,20 @@ static rmr_status hostile_m1(unsigned revisions, unsigned objects) {
   obj(&f, 3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>");
 
   size_t prev = 0;
+
   for (unsigned r = 0; r < revisions; r++) {
     size_t x = f.n;
     add(&f, "xref\n0 %u\n0000000000 65535 f \n", objects);
+
     for (unsigned i = 1; i < objects; i++)
       add(&f, "%010zu 00000 %c \n", i < 4 ? f.off[i] : (size_t)0,
           i < 4 ? 'n' : 'f');
+
     if (r)
       add(&f, "trailer\n<< /Size %u /Root 1 0 R /Prev %zu >>\n", objects, prev);
     else
       add(&f, "trailer\n<< /Size %u /Root 1 0 R >>\n", objects);
+
     add(&f, "startxref\n%zu\n%%%%EOF\n", x);
     prev = x;
   }
@@ -429,6 +468,7 @@ static void hostile_m3(void) {
     assert(found(tail, n, "/Caf#e9 ", 8) && found(tail, n, "/Caf#e9#20x", 11) &&
            found(tail, n, "(\\351\\))", 8));
   }
+
   assert(s == RMR_OK);
 
   rmr_buffer_free(&out);
@@ -453,12 +493,15 @@ static void hostile_m4(void) {
 
   size_t xs = f.n;
   buf rows = {0};
+
   for (unsigned i = 0; i < 12; i++) {
     uint8_t r[7] = {0};
+
     if (i >= 1 && i <= 3) {
       size_t at = f.off[i];
       r[0] = 1, r[3] = (uint8_t)(at >> 8), r[4] = (uint8_t)at;
     } else if (i == 10)
+
       r[0] = 2, r[4] = 3;
     else if (i == 11)
       r[0] = 1, r[1] = (uint8_t)(xs >> 24), r[2] = (uint8_t)(xs >> 16),
@@ -480,6 +523,7 @@ static void hostile_m4(void) {
 
   if (s == RMR_OK)
     assert(found(out.bytes + f.n, out.size - f.n, "/Packed true", 12));
+
   assert(s == RMR_OK);
 
   rmr_buffer_free(&out);
@@ -499,13 +543,16 @@ static void hostile_trailer_keys(void) {
   size_t xs = f.n;
   f.off[4] = xs;
   buf rows = {0};
+
   for (unsigned i = 0; i < 5; i++) {
     uint8_t r[7] = {0};
+
     if (i) {
       size_t at = f.off[i];
       r[0] = 1, r[1] = (uint8_t)(at >> 24), r[2] = (uint8_t)(at >> 16),
       r[3] = (uint8_t)(at >> 8), r[4] = (uint8_t)at;
     }
+
     raw(&rows, r, 7);
   }
 
@@ -526,6 +573,7 @@ static void hostile_trailer_keys(void) {
     assert(!found(out.bytes + f.n, out.size - f.n, "/F (", 4) &&
            !found(out.bytes + f.n, out.size - f.n, "/DL", 3) &&
            found(out.bytes + f.n, out.size - f.n, "/Root 1 0 R", 11));
+
   assert(s == RMR_OK);
 
   rmr_buffer_free(&out);
@@ -543,7 +591,9 @@ static void hostile_numbers(void) {
 
   size_t x = f.n;
   add(&f, "xref\n0 4\n0000000000 65535 f \n");
+
   for (unsigned i = 1; i < 4; i++) add(&f, "%010zu 00000 n \n", f.off[i]);
+
   add(&f,
       "4294967290 3\n0000000000 00000 f \n0000000000 00000 f \n0000000000 "
       "00000 f \n");
@@ -594,6 +644,7 @@ static void hostile_predictor(void) {
   free(f.b);
 }
 
+/* Builds a one-page source PDF with a 200 by 200 media box. */
 static buf simple_source(void) {
   buf f = {0};
   add(&f, "%%PDF-1.7\n");
@@ -614,7 +665,9 @@ static void hostile_duplicate_row(void) {
 
   size_t x = f.n;
   add(&f, "xref\n0 4\n0000000000 65535 f \n");
+
   for (unsigned i = 1; i < 4; i++) add(&f, "%010zu 00000 n \n", f.off[i]);
+
   add(&f, "3 1\n%010zu 00000 n \n", f.off[3]);
   add(&f, "trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n", x);
 
@@ -654,8 +707,10 @@ static void hostile_packed_overlay(void) {
   size_t xs = ov.n;
   ov.off[7] = xs;
   buf rows = {0};
+
   for (unsigned i = 0; i < 8; i++) {
     uint8_t r[7] = {0};
+
     if (i == 3 || i == 6)
       r[0] = 2, r[4] = 5, r[6] = i == 6;
     else if (i) {
@@ -663,6 +718,7 @@ static void hostile_packed_overlay(void) {
       r[0] = 1, r[1] = (uint8_t)(at >> 24), r[2] = (uint8_t)(at >> 16),
       r[3] = (uint8_t)(at >> 8), r[4] = (uint8_t)at;
     }
+
     raw(&rows, r, 7);
   }
 
@@ -718,9 +774,31 @@ static void hostile_pages(void) {
          RMR_OK);
   assert(g[1].media.x == 10 && g[1].media.y == 20 && g[1].media.width == 40 &&
          g[1].rotate == 0);
+
+  /* rmr_pdf_page_at answers with the same geometry for each page, and for a
+   * page past the end only with the count, its output left alone. */
+  for (size_t i = 0; i < 2; i++) {
+    rmr_pdf_page_geometry one = {0};
+    count = 0;
+    assert(rmr_pdf_page_at((uint8_t*)f.b, f.n, nullptr, i, &one, &count,
+                           nullptr) == RMR_OK);
+    assert(count == 2 && one.has_media == g[i].has_media &&
+           one.rotate == g[i].rotate && one.media.x == g[i].media.x &&
+           one.media.y == g[i].media.y && one.media.width == g[i].media.width &&
+           one.media.height == g[i].media.height);
+  }
+
+  rmr_pdf_page_geometry past = {.rotate = -1};
+  count = 0;
+  assert(rmr_pdf_page_at((uint8_t*)f.b, f.n, nullptr, 2, &past, &count,
+                         nullptr) == RMR_OK);
+  assert(count == 2 && past.rotate == -1 && !past.has_media);
   free(f.b);
 }
 
+/* Runs the hostile-PDF probes for deep nesting, object streams, oversized
+ * streams and the rest of the cases below, each of which must end in a status
+ * and not crash or hang. */
 int main(void) {
   hostile_c1();
 

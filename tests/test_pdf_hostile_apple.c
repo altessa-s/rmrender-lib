@@ -15,11 +15,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Fixed 16 KiB PDF buffer that also records the offsets of up to 16 objects. */
 typedef struct {
-  char b[16384];
-  size_t n, off[16];
+  char b[16384];     /* The bytes. */
+  size_t n, off[16]; /* Length and offset of each object. */
 } buf;
 
+/* Appends printf-style formatted text, asserting that it fits. */
 static void add(buf* f, const char* fmt, ...) {
   va_list a;
   va_start(a, fmt);
@@ -29,26 +31,35 @@ static void add(buf* f, const char* fmt, ...) {
   f->n += (size_t)n;
 }
 
+/* Appends n raw bytes, asserting that they fit. */
 static void raw(buf* f, const void* p, size_t n) {
   assert(f->n + n < sizeof f->b);
   memcpy(f->b + f->n, p, n);
   f->n += n;
 }
 
+/* Writes "id 0 obj", the body and "endobj", and records where the object
+ * starts. */
 static void obj(buf* f, unsigned id, const char* body) {
   f->off[id] = f->n;
   add(f, "%u 0 obj\n%s\nendobj\n", id, body);
 }
 
+/* Writes a cross-reference table of count entries from the recorded offsets,
+ * then the trailer with the extra text. */
 static void xref(buf* f, unsigned count, const char* extra) {
   size_t x = f->n;
   add(f, "xref\n0 %u\n0000000000 65535 f \n", count);
+
   for (unsigned i = 1; i < count; i++)
     add(f, "%010zu 00000 %c \n", f->off[i], f->off[i] ? 'n' : 'f');
+
   add(f, "trailer\n<< /Size %u /Root 1 0 R %s >>\nstartxref\n%zu\n%%%%EOF\n",
       count, extra, x);
 }
 
+/* Opens bytes as a Core Graphics PDF document, or returns null when it cannot
+ * be read. */
 static CGPDFDocumentRef doc(const void* bytes, size_t n) {
   CFDataRef d = CFDataCreate(nullptr, bytes, (CFIndex)n);
   CGDataProviderRef p = CGDataProviderCreateWithCFData(d);
@@ -58,10 +69,12 @@ static CGPDFDocumentRef doc(const void* bytes, size_t n) {
   return r;
 }
 
+/* What Core Graphics reads from a rewritten PDF: its page count, media box and
+ * whether the shadow page was picked. */
 typedef struct {
-  size_t pages;
-  CGRect media;
-  bool shadow;
+  size_t pages; /* Number of pages. */
+  CGRect media; /* The media box of the first page. */
+  bool shadow;  /* Whether the page marked as the shadow was read. */
 } view;
 
 /* What CoreGraphics shows for the first page. */
@@ -78,6 +91,7 @@ static view describe(const void* bytes, size_t n) {
   return v;
 }
 
+/* Builds a one-draw plan with a red triangle that marks a page. */
 static rmr_plan* mark(void) {
   rmr_element path[] = {{.kind = RMR_MOVE, .end = {-50, 50}},
                         {.kind = RMR_LINE, .end = {50, 50}},
@@ -120,6 +134,9 @@ static rmr_status incremental(const void* bytes, size_t n, rmr_buffer* out,
   return s;
 }
 
+/* Pins that hostile PDFs, starting with a hybrid file whose classic table and
+ * /XRefStm disagree, are rewritten from the authoritative table and read back
+ * by Core Graphics. */
 int main(void) {
   /* Hybrid file: the classic table maps object 3 to the visible page, the
    * /XRefStm companion to a shadow page. The table is authoritative. */

@@ -13,6 +13,8 @@
 #include "text_metrics_cases.h"
 #include "text_metrics_reference.h"
 
+/* Renders a page with a bold Cyrillic paragraph and an image from an archive
+ * with the fonts and checks the text and the image in the output. */
 static void archive_text(const rmr_linux_fonts* fonts) {
   const char *doc = "11111111-1111-1111-1111-111111111111",
              *id = "22222222-2222-2222-2222-222222222222";
@@ -79,8 +81,11 @@ static void calibrated_metrics(const rmr_linux_fonts* fonts) {
   static const double hello[2][2][2] = {
       {{164.9420192, 164.0710272}, {172.6564096, 172.6564096}},
       {{167.1887872, 167.1174272}, {172.6564096, 172.6564096}}};
+
   for (unsigned face = 0; face < 2; face++)
+
     for (unsigned bold = 0; bold < 2; bold++)
+
       for (unsigned italic = 0; italic < 2; italic++) {
         double width = 0;
         OK(rmr_linux_text_width((rm_str){"Hello world", 11}, 32,
@@ -105,6 +110,7 @@ static void calibrated_metrics(const rmr_linux_fonts* fonts) {
   const rmr_text_line expected[] = {{0, 0, 12, 43.6, -96, 76.5120032},
                                     {0, 12, 24, 89.15, -96, 76.5120032},
                                     {0, 24, 35, 134.7, -96, 68.9420192}};
+
   for (size_t i = 0; i < 3; i++) {
     rmr_text_line line;
     OK(rmr_linux_layout_line(layout, 0, i, &line, nullptr));
@@ -117,6 +123,7 @@ static void calibrated_metrics(const rmr_linux_fonts* fonts) {
   const double carets[] = {0,           22.9698144, 40.452912,   48.7496992,
                            57.3456864,  76.1093184, 83.6345024,  107.7544448,
                            126.2188768, 138.006816, 145.5788032, 164.9420192};
+
   for (size_t i = 0; i < 12; i++) {
     rmr_caret_offsets c;
     OK(a->caret->measure(a->caret->context, 0, 0, i, &c));
@@ -165,8 +172,11 @@ static void calibrated_metrics(const rmr_linux_fonts* fonts) {
       {{234.387942, 232.102131}, {248.327654, 246.215654}},
       {{238.649677, 232.783731}, {248.327654, 246.215654}},
       {{247.398992, 234.228966}, {265.554812, 262.150650}}};
+
   for (unsigned face = 0; face < 3; face++)
+
     for (unsigned bold = 0; bold < 2; bold++)
+
       for (unsigned italic = 0; italic < 2; italic++) {
         double width;
         OK(rmr_linux_text_width((rm_str){"AVATAR office ffi", 17}, 32,
@@ -181,10 +191,12 @@ static void calibrated_metrics(const rmr_linux_fonts* fonts) {
   OK(rmr_linux_layout_create(&block, 200, fonts, nullptr, &layout, nullptr));
   a = rmr_linux_layout_anchors(layout);
   CHECK(a->paragraphs[0].line_count > 1);
+
   for (size_t i = 0; i < a->paragraphs[0].line_count; i++) {
     CHECK(a->paragraphs[0].lines[i].location % 2 == 0);
     CHECK(a->paragraphs[0].lines[i].length % 2 == 0);
   }
+
   rmr_linux_layout_free(layout);
 
   rmr_limits limits = rmr_limits_default();
@@ -196,12 +208,15 @@ static void calibrated_metrics(const rmr_linux_fonts* fonts) {
   CHECK(untouched == 123);
 }
 
+/* Checks the width of 432 texts of several scripts against the widths recorded
+ * on Apple, forwards and in reverse order. */
 static void multilingual_metrics(const rmr_linux_fonts* fonts) {
   const size_t count = sizeof apple_metric_widths / sizeof *apple_metric_widths;
   CHECK(count == 432);
 
   /* Reverse order also checks variation/font-cache independence. */
   for (size_t pass = 0; pass < 2; pass++)
+
     for (size_t k = 0; k < count; k++) {
       size_t i = pass ? count - k - 1 : k;
       size_t size_index = i / 108, sample = (i / 12) % 9;
@@ -213,13 +228,17 @@ static void multilingual_metrics(const rmr_linux_fonts* fonts) {
           metric_sizes[size_index], face, bold, italic, false, fonts, nullptr,
           &measured, nullptr));
       double tolerance = .015;
+
       if (fabs(measured - apple_metric_widths[i]) >= tolerance)
         fprintf(stderr, "metric %zu: Apple %.9f Linux %.9f tolerance %.9f\n", i,
                 apple_metric_widths[i], measured, tolerance);
+
       CHECK(fabs(measured - apple_metric_widths[i]) < tolerance);
     }
 }
 
+/* Lays out "AVATAR" in bold italic in a 200 wide column and checks that the
+ * text positions in the PDF match the layout. */
 static void synthetic_pdf_positions(const rmr_linux_fonts* fonts) {
   rm_face_run face = {.start = 0, .end = 6, .bold = true, .italic = true};
   rm_paragraph paragraph = {
@@ -258,6 +277,8 @@ static void synthetic_pdf_positions(const rmr_linux_fonts* fonts) {
   rmr_linux_layout_free(layout);
 }
 
+/* Lays out a Hebrew word in a 200 wide column and checks that the right-to-left
+ * text positions in the PDF match the layout. */
 static void rtl_pdf_positions(const rmr_linux_fonts* fonts) {
   const char* sample = "שלום ";
   rm_paragraph paragraph = {.text = {sample, strlen(sample)}};
@@ -285,8 +306,10 @@ static void rtl_pdf_positions(const rmr_linux_fonts* fonts) {
   FPDF_TEXTPAGE text = FPDFText_LoadPage(page);
   CHECK(text);
   bool found = false;
+
   for (int i = 0; i < FPDFText_CountChars(text); i++) {
     if (FPDFText_GetUnicode(text, i) != 0x05dd) continue;
+
     double x, y;
     CHECK(FPDFText_GetCharOrigin(text, i, &x, &y));
     /* Final mem is the leftmost visible glyph; trailing whitespace must
@@ -295,6 +318,7 @@ static void rtl_pdf_positions(const rmr_linux_fonts* fonts) {
     CHECK(fabs(y - (100 - visual.baseline)) < .02);
     found = true;
   }
+
   CHECK(found);
 
   FPDFText_ClosePage(text);
@@ -305,6 +329,8 @@ static void rtl_pdf_positions(const rmr_linux_fonts* fonts) {
   rmr_linux_layout_free(layout);
 }
 
+/* Creates the fonts from argv[1] and runs the calibrated metric, multilingual
+ * metric and PDF position cases. */
 int main(int argc, char** argv) {
   CHECK(argc == 2);
   rmr_linux_fonts* fonts = nullptr;
@@ -324,6 +350,7 @@ int main(int argc, char** argv) {
                            "ไทย",
                            "😀 combining é text"};
   rm_paragraph p[7] = {0};
+
   for (size_t i = 0; i < 7; i++)
     p[i].text = (rm_str){samples[i], strlen(samples[i])};
 
@@ -377,8 +404,11 @@ int main(int argc, char** argv) {
   OK(rmr_linux_bitmap(plan, .5, (rmr_color){1, 1, 1, 1}, nullptr, nullptr,
                       nullptr, &bitmap, &error));
   size_t ink = 0;
+
   for (size_t i = 0; i < bitmap.height * bitmap.stride; i += 4)
+
     if (bitmap.pixels[i] < 200) ink++;
+
   CHECK(ink > 100);
   rmr_bitmap_free(&bitmap);
 

@@ -46,6 +46,8 @@ static const struct {
                 {"❤️", 2, 7},
                 {"1️⃣", 3, 15}};
 
+/* Checks that the caret provider rejects the paragraph, line and index and
+ * leaves the output offsets untouched. */
 static void invalid(const rmr_caret_provider* provider, size_t paragraph,
                     size_t line, size_t index) {
   rmr_caret_offsets out = {123, 456};
@@ -54,6 +56,8 @@ static void invalid(const rmr_caret_provider* provider, size_t paragraph,
   CHECK(out.at_index == 123 && out.at_start == 456);
 }
 
+/* Lays out clusters from the fonts in argv[1] at four column widths and checks
+ * every caret position the provider reports. */
 int main(int argc, char** argv) {
   CHECK(argc == 2);
   F* fonts = nullptr;
@@ -61,7 +65,9 @@ int main(int argc, char** argv) {
   const double columns[] = {1, 20, 100, 500};
 
   for (size_t sample = 0; sample < sizeof clusters / sizeof *clusters; sample++)
+
     for (size_t column = 0; column < sizeof columns / sizeof *columns;
+
          column++) {
       char text[256];
       int n = snprintf(text, sizeof text, "%s %s", clusters[sample].text,
@@ -80,21 +86,27 @@ int main(int argc, char** argv) {
       CHECK(a->count == 1 && a->paragraphs[0].line_count);
 
       size_t end = 0;
+
       for (size_t line = 0; line < a->paragraphs[0].line_count; line++) {
         rmr_text_line visual;
         OK(line_get(layout, 0, line, &visual, nullptr));
+
         if (!(visual.to == u || visual.to == u + 1 || visual.to == total))
           fprintf(stderr,
                   "split cluster sample %zu column %.0f range %zu..%zu\n",
                   sample, columns[column], visual.from, visual.to);
+
         CHECK(visual.from == end && visual.to > visual.from);
         CHECK(visual.to == u || visual.to == u + 1 || visual.to == total);
         CHECK(isfinite(visual.start) && isfinite(visual.end) &&
               isfinite(visual.baseline));
         invalid(a->caret, 0, line, visual.to + 1);
         invalid(a->caret, 0, line, SIZE_MAX);
+
         if (visual.from) invalid(a->caret, 0, line, visual.from - 1);
+
         end = visual.to;
+
         for (size_t index = visual.from; index <= visual.to; index++) {
           rmr_caret_offsets c = {123, 456};
           rmr_status status =
@@ -103,6 +115,7 @@ int main(int argc, char** argv) {
           bool scalar = (clusters[sample].scalar_boundaries &
                          (UINT32_C(1) << position)) != 0;
           CHECK(status == (scalar ? RMR_OK : RMR_ERR_INVALID_ARGUMENT));
+
           if (scalar)
             CHECK(isfinite(c.at_index) && isfinite(c.at_start));
           else

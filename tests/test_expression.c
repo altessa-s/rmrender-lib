@@ -8,6 +8,8 @@
 #include "rmr_internal.h"
 #include "test.h"
 
+/* Compiles and evaluates one expression with the bindings templateWidth, x
+ * (twice, so the later wins) and zero, and returns its value. */
 static double eval(const char* s) {
   rmr_expression* p = nullptr;
   double v;
@@ -19,6 +21,9 @@ static double eval(const char* s) {
   return v;
 }
 
+/* Pins expression precedence and associativity, the ternary, unary signs and
+ * division by zero, and that a compiled expression does not keep a pointer to
+ * its source string. */
 int main(void) {
   CHECK(eval("2+3*4") == 14 && eval("(2+3)*4") == 20);
   CHECK(eval("templateWidth / 2 + x") == 709);
@@ -52,14 +57,17 @@ int main(void) {
 
   const char* bad[] = {"",     "1..2", "1e3",  "1 < 2 < 3", "!1",  "1?2",
                        "(1+2", "1 2",  "a(2)", "1 ? : 3",   "1 &&"};
+
   for (size_t i = 0; i < sizeof bad / sizeof *bad; i++)
     CHECK(rmr_expression_compile(bad[i], strlen(bad[i]), nullptr, &p,
                                  nullptr) == RMR_ERR_INVALID_ARGUMENT &&
           !p);
+
   CHECK(rmr_expression_compile("\xc3\xa9", 2, nullptr, &p, nullptr) ==
         RMR_ERR_UNSUPPORTED);
 
   const char* eager[] = {"1 ? 2 : missing", "0 && missing", "1 || missing"};
+
   for (size_t i = 0; i < 3; i++) {
     OK(rmr_expression_compile(eager[i], strlen(eager[i]), nullptr, &p,
                               nullptr));
@@ -77,6 +85,7 @@ int main(void) {
               RMR_ERR_OUT_OF_MEMORY &&
           !p);
   }
+
   rmr_test_fail_after(SIZE_MAX);
 
   rmr_limits limits = rmr_limits_default();
@@ -127,7 +136,9 @@ int main(void) {
   const char* locales[] = {"German_Germany.1252", "de_DE.UTF-8", "de_DE.utf8",
                            "fr_FR.UTF-8"};
   bool comma = false;
+
   for (size_t i = 0; i < sizeof locales / sizeof *locales && !comma; i++)
+
     if (setlocale(LC_NUMERIC, locales[i])) {
       comma = !strcmp(localeconv()->decimal_point, ",");
       CHECK(comma);

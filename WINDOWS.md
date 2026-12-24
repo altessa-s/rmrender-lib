@@ -1,22 +1,22 @@
 # Windows software backend
 
 The shared Cairo/Pango/FreeType/Fontconfig/PDFium backend supports native
-Windows x64 with Clang and the UCRT (MSYS2 CLANG64). It uses the same C23 core,
+Windows x64 and ARM64 with Clang and the UCRT (MSYS2 CLANG64 and CLANGARM64). It uses the same C23 core,
 calibration, textures, PDF composition and SVG export as Linux/macOS.
 `RMRender::cairo`, `cairo_text`, `cairo_document` and `cairo_marks` are the
 preferred CMake target names. Existing `linux_*.h` headers and `rmr_linux_*`
-symbols remain compatible on every supported OS; no native Direct2D backend
-or replacement API is introduced.
+symbols are used on every supported OS. There is no native Direct2D backend.
 
 ## Build
 
-Use an MSYS2 CLANG64 shell and the `mingw-w64-clang-x86_64-*` packages for
+Use an MSYS2 CLANG64 shell and the `mingw-w64-clang-x86_64-*` packages (x64), or a
+CLANGARM64 shell and the `mingw-w64-clang-aarch64-*` packages (ARM64), for
 clang, cmake, ninja, pkgconf, python, cairo, pango, fontconfig, harfbuzz,
 gdk-pixbuf2 and zlib. Poppler/libxml2 enable extra export checks. Build and
 install rmlines-lib, rmdoc-lib and rmmarks-lib with the same compiler/runtime.
-Do not mix MINGW64/MSVCRT, UCRT64/GCC and CLANG64 package prefixes.
+Do not mix MINGW64/MSVCRT, UCRT64/GCC, CLANG64 and CLANGARM64 package prefixes.
 
-Fetch the checksum-verified Windows SDK explicitly:
+Fetch the checksum-verified Windows SDK explicitly (`--platform win-arm64` on ARM64):
 
 ```sh
 python scripts/fetch-pdfium.py --platform win-x64 --output .deps/pdfium
@@ -59,30 +59,15 @@ and opaque handles, with no exported data requiring compiler-specific imports.
 
 ## Validation and scope
 
-`.github/workflows/windows.yml` builds static and shared variants on Windows,
+`.github/workflows/windows.yml` builds static and shared variants on x64 and ARM64,
 runs the C tests with strict ActualText checking, and compiles/runs an installed
 SDK consumer. It records compiler/package versions and a raster contact sheet.
 MSYS2 dependency versions are recorded, not locked to the Linux/macOS source
-manifest; exact Windows pixel parity is not promised by this initial port.
+manifest; exact Windows pixel parity is not a release gate.
 External SVG visual checks skip when neither rsvg-convert nor resvg is installed.
 
-The initial supported configuration is Windows x64/Clang/UCRT. ARM64, MSVC and
-clang-cl, a Windows source-build recipe for patched PDFium, and Direct2D/GPU
-rendering are outside this configuration. The Linux/macOS `build-render-stack.py`
-recipe is not a Windows dependency installer. Existing PDF recomposition limits
-and signature semantics remain unchanged; see the
+MSVC and clang-cl, a Windows source-build recipe for patched PDFium, and
+Direct2D/GPU rendering are not supported. The Linux/macOS `build-render-stack.py`
+recipe is not a Windows dependency installer. PDF recomposition limits and
+signature semantics are those of the other platforms; see the
 [Cairo backend documentation](README.md#cairo-backend).
-
-Local port validation (2026-11-04) uses LLVM-MinGW Clang 23.1.4/UCRT,
-PDFium 8125 and MSYS2 Cairo 1.18.6, Pango 1.58.2, Fontconfig 2.18.3,
-HarfBuzz 15.0.0. Windows executables run under Wine 10 on Linux x64;
-this is not a native Windows CI result. Static and DLL installed-SDK consumers
-both build and run. All 39 runnable suites pass in static and DLL configurations
-(including strict ActualText and independent Poppler extraction). The Windows
-SVG raster comparison is skipped without an
-external SVG rasterizer; XML/export tests still run.
-
-The macOS Cairo ASan/UBSan regression run passes 39 of 40 suites. The remaining
-`linux_svg_visual` comparison also fails on unmodified `develop` with the same
-pinned dependencies (mean channel difference 2.583, strong pixels 1.1431%);
-this port does not loosen its thresholds.

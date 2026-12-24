@@ -13,6 +13,8 @@
 
 #include "image_jpeg_fixture.h"
 
+/* Renders a plan to a one-scale bitmap on a transparent background with the
+ * Apple backend. */
 static rmr_bitmap render(rmr_plan* p) {
   rmr_bitmap b = {0};
   OK(rmr_apple_bitmap(p, 1, (rmr_color){0}, nullptr, nullptr, nullptr, &b,
@@ -20,6 +22,8 @@ static rmr_bitmap render(rmr_plan* p) {
   return b;
 }
 
+/* Fails the test unless the pixel at (x, y) is within 1 of the given red,
+ * green, blue and alpha. */
 static void pixel(rmr_bitmap b, size_t x, size_t y, unsigned r, unsigned g,
                   unsigned blue, unsigned a) {
   const uint8_t* p = b.pixels + y * b.stride + x * 4;
@@ -27,9 +31,12 @@ static void pixel(rmr_bitmap b, size_t x, size_t y, unsigned r, unsigned g,
         abs((int)p[2] - (int)blue) <= 1 && abs((int)p[3] - (int)a) <= 1);
 }
 
+/* Writes the plan as a one-page PDF, releasing the plan before or after closing
+ * the document as asked, and checks that the output is produced. */
 static void pdf_check(rmr_plan* p, bool release_before_close) {
   const rmr_plan* pages[] = {p};
   rmr_buffer pdf = {0};
+
   if (release_before_close) {
     rmr_plan* copy = nullptr;
     OK(rmr_plan_concat(pages, 1, rmr_plan_viewport(p), nullptr, &copy,
@@ -57,6 +64,7 @@ static void pdf_check(rmr_plan* p, bool release_before_close) {
     memcpy(pdf.bytes, CFDataGetBytePtr(data), pdf.size);
     CFRelease(data);
   } else
+
     OK(rmr_apple_pdf(pages, 1, 1, nullptr, nullptr, nullptr, &pdf, nullptr));
 
   CGDataProviderRef provider =
@@ -88,6 +96,8 @@ static void pdf_check(rmr_plan* p, bool release_before_close) {
 }
 #endif
 
+/* Asset resolver that returns the asset in context, or the embedded test PNG
+ * when context is null. */
 static rmr_status resolve(void* context, rm_str file, rmr_asset_view* out) {
   (void)file;
   *out = context ? *(rmr_asset_view*)context
@@ -95,6 +105,7 @@ static rmr_status resolve(void* context, rm_str file, rmr_asset_view* out) {
   return RMR_OK;
 }
 
+/* Asset resolver that always fails with RMR_ERR_CANCELLED. */
 static rmr_status refused(void* c, rm_str f, rmr_asset_view* out) {
   (void)c;
   (void)f;
@@ -102,6 +113,7 @@ static rmr_status refused(void* c, rm_str f, rmr_asset_view* out) {
   return RMR_ERR_CANCELLED;
 }
 
+/* Builds the plan of a 64x64 viewport for page with the test resolver. */
 static rmr_plan* plan(rm_page* page, void* context) {
   rmr_plan* p = nullptr;
   OK(rmr_lines_scene_plan(page, (rmr_rect){-32, 0, 64, 64}, resolve, context,
@@ -109,6 +121,8 @@ static rmr_plan* plan(rm_page* page, void* context) {
   return p;
 }
 
+/* Pins that a page image becomes one RMR_IMAGE draw and, on Apple, that its
+ * four quadrants render in the expected colors. */
 int main(void) {
   rm_page_image image = {
       .vertices = {
@@ -262,6 +276,7 @@ int main(void) {
   rmr_plan_free(p);
 
   for (size_t k = 0; k < 4; k++) image.vertices[k].u = 0;
+
   p = plan(&page, nullptr);
   CHECK(rmr_plan_draw(p, 3)->mode == RMR_FILL);
   rmr_plan_free(p);

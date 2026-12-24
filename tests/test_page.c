@@ -9,12 +9,16 @@
 #include <rmrender/apple.h>
 #endif
 
+/* Template lookup state: the template to return, the call count and the status
+ * to report. */
 typedef struct {
-  const rmr_template* model;
-  size_t calls;
-  rmr_status status;
+  const rmr_template* model; /* The template the resolver returns. */
+  size_t calls;              /* Number of calls. */
+  rmr_status status;         /* The status the resolver returns. */
 } templates;
 
+/* Template resolver that checks the name is "Own", counts the call and returns
+ * the model template. */
 static rmr_status resolve_template(void* context, rm_str name,
                                    const rmr_template** out) {
   templates* t = context;
@@ -24,6 +28,7 @@ static rmr_status resolve_template(void* context, rm_str name,
   return t->status;
 }
 
+/* Image resolver that counts the call and returns an empty asset. */
 static rmr_status missing_image(void* context, rm_str name,
                                 rmr_asset_view* out) {
   (void)name;
@@ -32,6 +37,8 @@ static rmr_status missing_image(void* context, rm_str name,
   return RMR_OK;
 }
 
+/* Pins the canvas that rmr_lines_document_canvas picks for pages without and
+ * with their own paper size, including null pages. */
 static void canvas_checks(void) {
   rmr_point out = {0};
   rm_page a = {0}, b = {.has_paper_size = true, .paper_size = {100, 200}};
@@ -99,6 +106,8 @@ static void canvas_checks(void) {
                                  nullptr) == RMR_ERR_INVALID_ARGUMENT);
 }
 
+/* Runs the canvas cases, then decodes a landscape "Own" template with a
+ * repeating group and checks the plan of a page that uses it. */
 int main(void) {
   canvas_checks();
 

@@ -101,6 +101,7 @@ constexpr double PROMPT_SECONDS = 5;
  * quadratic would still take far longer. */
 constexpr double SECONDS_PER_TITLE = 0.00025;
 
+/* Returns the wall-clock time in seconds. */
 static double seconds(void) {
   struct timespec t;
   timespec_get(&t, TIME_UTC);
@@ -123,26 +124,30 @@ static uint8_t* slurp(const char* directory, const char* name, size_t* size) {
 
 /* Growable bytes, for files larger than a fixture holds. */
 typedef struct {
-  char* bytes;
-  size_t n, capacity;
+  char* bytes;        /* The text. */
+  size_t n, capacity; /* Length and allocated size. */
 } text;
 
+/* Appends printf-style formatted text to a buffer, growing it. */
 static void put(text* t, const char* format, ...) {
   if (!t->bytes) {
     t->capacity = 4096;
     t->bytes = malloc(t->capacity);
     CHECK(t->bytes);
   }
+
   for (;;) {
     va_list a;
     va_start(a, format);
     int n = vsnprintf(t->bytes + t->n, t->capacity - t->n, format, a);
     va_end(a);
     CHECK(n >= 0);
+
     if ((size_t)n < t->capacity - t->n) {
       t->n += (size_t)n;
       return;
     }
+
     t->capacity = 2 * t->capacity + (size_t)n + 64;
     t->bytes = realloc(t->bytes, t->capacity);
     CHECK(t->bytes);
@@ -161,8 +166,10 @@ static text outlined_with_names(const char* const* items, size_t count,
   size_t* offsets = calloc(last + 1, sizeof *offsets);
   CHECK(offsets);
   char page[192], catalog[192], annotations[48] = "";
+
   if (named_links)
     snprintf(annotations, sizeof annotations, "/Annots [%zu 0 R]", content + 2);
+
   snprintf(catalog, sizeof catalog,
            "<< /Type /Catalog /Pages 2 0 R /Outlines 3 0 R %s%zu%s >>",
            named_links ? "/Names << /Dests " : "/Unused ",
@@ -175,6 +182,7 @@ static text outlined_with_names(const char* const* items, size_t count,
   const char* fixed[] = {catalog,
                          "<< /Type /Pages /Kids [4 0 R 5 0 R] /Count 2 >>",
                          nullptr, page, page};
+
   for (size_t id = 1; id < content; id++) {
     offsets[id] = f.n;
     const char* body = id == 3  ? items[0]
@@ -182,16 +190,20 @@ static text outlined_with_names(const char* const* items, size_t count,
                                 : items[id - 5];
     put(&f, "%zu 0 obj\n%s\nendobj\n", id, body);
   }
+
   offsets[content] = f.n;
   put(&f,
       "%zu 0 obj\n<< /Length 25 >>\nstream\n0 0 1 rg 10 10 50 50 re f\n"
       "endstream\nendobj\n",
       content);
+
   if (named_links) {
     offsets[content + 1] = f.n;
     put(&f, "%zu 0 obj\n<< /Names [", content + 1);
+
     for (size_t i = 0; i < 340; i++)
       put(&f, "(N%03zu) [4 0 R /XYZ 0 200 null] ", i);
+
     put(&f, "] >>\nendobj\n");
     offsets[content + 2] = f.n;
     put(&f,
@@ -199,10 +211,13 @@ static text outlined_with_names(const char* const* items, size_t count,
         "/Rect [10 10 20 20] /Dest (N339) >>\nendobj\n",
         content + 2);
   }
+
   size_t x = f.n;
   put(&f, "xref\n0 %zu\n0000000000 65535 f \n", last + 1);
+
   for (size_t id = 1; id <= last; id++)
     put(&f, "%010zu 00000 n \n", offsets[id]);
+
   put(&f, "trailer\n<< /Size %zu /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n",
       last + 1, x);
   free(offsets);
@@ -240,8 +255,10 @@ static void outline_case(const char* name, const uint8_t* pdf, size_t size,
   rmr_archive_document* d = open_archive(&a, false);
   rmr_pdf_options options = rmr_pdf_options_default();
   options.unreadable = RMR_UNREADABLE_PLACEHOLDER;
+
   for (int mode = 0; mode < 3; mode++) {
     if (want[mode] == UNTRIED) continue;
+
     rmr_buffer out = {0};
     rmr_error e = {0};
     double started = seconds();
@@ -257,18 +274,24 @@ static void outline_case(const char* name, const uint8_t* pdf, size_t size,
                           nullptr, nullptr, &out, nullptr, &e);
     double took = seconds() - started;
     size_t titles = 0;
+
     for (size_t i = 0; i + 6 <= out.size; i++)
       titles += !memcmp(out.bytes + i, "/Title", 6);
+
     printf("%-30s mode %d: status %d \"%s\", %zu titles, %.3f s\n", name, mode,
            (int)s, s ? e.message : "", titles, took);
     CHECK(s == want[mode] &&
           took < PROMPT_SECONDS + (double)titles * SECONDS_PER_TITLE);
+
     if (s != RMR_OK) CHECK(!out.bytes && e.message[0]);
     if (s != RMR_OK && !mode) CHECK(!strcmp(e.message, message));
+
     /* A dropped outline leaves no entry in a fresh export. */
     if (s == RMR_OK && !mode && dropped) CHECK(!titles);
+
     rmr_buffer_free(&out);
   }
+
   rmr_archive_document_free(d);
   archive_free(&a);
   rm_bytes_free((uint8_t*)(uintptr_t)ink.bytes);
@@ -291,11 +314,15 @@ static void outline_items(const char* name, const char* const* items,
  * before; entry `looped` is its own first child. The strings live until the
  * next call; *count receives how many there are. */
 enum { DEEP = 140 };
+/* Builds the titles of an outline with a chain of nested entries and a loop of
+ * entries that point to each other, and returns them with their count. */
 static const char* const* outline_of(size_t top, size_t chain, size_t looped,
                                      size_t* count) {
   static char** items;
   static size_t made;
+
   for (size_t i = 0; i < made; i++) free(items[i]);
+
   size_t n = 1 + top + (chain ? (size_t)DEEP : 0);
   items = realloc(items, n * sizeof *items);
   CHECK(items);
@@ -307,25 +334,31 @@ static const char* const* outline_of(size_t top, size_t chain, size_t looped,
            "<< /Type /Outlines /First 6 0 R /Last %zu 0 R /Count %zu >>",
            last_top, top);
   items[0] = strdup(buffer);
+
   for (size_t i = 0; i < top; i++) {
     size_t id = 6 + i;
     char next[32] = "", child[64] = "";
+
     if (i + 1 < top) snprintf(next, sizeof next, "/Next %zu 0 R ", id + 1);
     if (id == looped)
       snprintf(child, sizeof child, "/First %zu 0 R /Last %zu 0 R ", id, id);
     else if (id == chain)
       snprintf(child, sizeof child, "/First %zu 0 R /Last %zu 0 R ",
                last_top + 1, last_top + 1);
+
     snprintf(buffer, sizeof buffer,
              "<< /Title (T) /Parent 3 0 R %s%s" DEST " >>", next, child);
     items[1 + i] = strdup(buffer);
   }
+
   for (size_t k = 0; chain && k < DEEP; k++) {
     size_t id = last_top + 1 + k;
     char child[64] = "";
+
     if (k + 1 < DEEP)
       snprintf(child, sizeof child, "/First %zu 0 R /Last %zu 0 R ", id + 1,
                id + 1);
+
     snprintf(buffer, sizeof buffer,
              "<< /Title (D) /Parent %zu 0 R %s" DEST " >>", k ? id - 1 : chain,
              child);
@@ -333,10 +366,13 @@ static const char* const* outline_of(size_t top, size_t chain, size_t looped,
   }
 #undef DEST
   for (size_t i = 0; i < n; i++) CHECK(items[i]);
+
   *count = n;
   return (const char* const*)items;
 }
 
+/* Pins that the outline inputs the fuzzer found, such as a self-rooted cycle,
+ * end in the expected status in every export mode. */
 static void outlines(const char* directory, const FONTS* fonts) {
   size_t size = 0;
   uint8_t* found = slurp(directory, "outline-cycle.pdf", &size);
@@ -407,6 +443,7 @@ static void outline_work(void) {
   const char* const* items = outline_of(20, 0, 25, &count);
   rmr_limits limits = rmr_limits_default();
   limits.maximum_elements = 768;
+
   for (int names = 0; names < 2; names++) {
     text pdf = outlined_with_names(items, count, names != 0);
     bool usable = true;
@@ -481,6 +518,7 @@ static void eraser_case(const char* name, double width, double height,
   OK(rmr_plan_create(&draw, 1, (rmr_rect){0, 0, width, height}, nullptr, &plan,
                      nullptr));
   const rmr_plan* plans[] = {plan};
+
   for (int run = 0; run < 3; run++) {
     rmr_buffer out = {0};
     rmr_error e = {0};
@@ -490,6 +528,7 @@ static void eraser_case(const char* name, double width, double height,
     CHECK(s == RMR_OK && out.size > 0);
     rmr_buffer_free(&out);
   }
+
   rmr_plan_free(plan);
 }
 
@@ -510,13 +549,16 @@ static rmr_path_view rectangle_path(rmr_element elements[5], rmr_rect r) {
 static void fallback_objects(FPDF_PAGEOBJECT object, unsigned int* largest,
                              size_t* vectors, size_t budget) {
   int type = FPDFPageObj_GetType(object);
+
   if (type == FPDF_PAGEOBJ_IMAGE) {
     FPDF_IMAGEOBJ_METADATA metadata;
     CHECK(FPDFImageObj_GetImageMetadata(object, nullptr, &metadata));
     CHECK(metadata.width <= 32767 && metadata.height <= 32767);
     CHECK((uint64_t)metadata.width * metadata.height * 4 <= budget);
+
     if (metadata.width > *largest) *largest = metadata.width;
     if (metadata.height > *largest) *largest = metadata.height;
+
   } else if (type == FPDF_PAGEOBJ_PATH) {
     ++*vectors;
   } else if (type == FPDF_PAGEOBJ_FORM) {
@@ -531,20 +573,24 @@ static void fallback_objects(FPDF_PAGEOBJECT object, unsigned int* largest,
 static void fallback_pages(rmr_buffer pdf, double tall_extent) {
   FPDF_DOCUMENT doc = FPDF_LoadMemDocument64(pdf.bytes, pdf.size, nullptr);
   CHECK(doc && FPDF_GetPageCount(doc) == 2);
+
   for (int i = 0; i < 2; i++) {
     FPDF_PAGE page = FPDF_LoadPage(doc, i);
     CHECK(page);
     unsigned int largest = 0;
     size_t vectors = 0;
+
     for (int k = 0; k < FPDFPage_CountObjects(page); k++)
       fallback_objects(FPDFPage_GetObject(page, k), &largest, &vectors,
                        SIZE_MAX);
+
     double expected = i ? 50 * 300.0 / 72 : tall_extent * 78.63 / 72;
     printf("fallback page %d: %u pixels, %zu vector paths\n", i, largest,
            vectors);
     CHECK(largest >= expected - 8 && largest <= expected + 8 && vectors);
     FPDF_ClosePage(page);
   }
+
   FPDF_CloseDocument(doc);
 }
 #endif
@@ -572,18 +618,21 @@ static void merged_cuts(double gap, bool nested) {
        .mode = RMR_FILL,
        .color = {0, 0, 1, 1}}};
   size_t count = 3;
+
   if (nested) {
     draws[0].path = rectangle_path(paths[0], (rmr_rect){100, 100, 50, 50});
     draws[1] = (rmr_draw){
         .path = rectangle_path(paths[1], (rmr_rect){300, 100, 5, 20000}),
         .mode = RMR_FILL,
         .color = {0, 0, 1, 1}};
+
     for (size_t i = 0; i < 2; i++) {
       draws[i].group = 1;
       draws[i].group_alpha = .5;
       draws[i].group_blend = RMR_BLEND_MULTIPLY;
     }
   }
+
   rmr_plan* tall = nullptr;
   OK(rmr_plan_create(draws, count, (rmr_rect){0, 0, 702, 30000}, nullptr, &tall,
                      nullptr));
@@ -594,6 +643,7 @@ static void merged_cuts(double gap, bool nested) {
   OK(rmr_plan_create(draws, 2, (rmr_rect){0, 0, 702, 200}, nullptr, &short_page,
                      nullptr));
   const rmr_plan* plans[] = {tall, short_page};
+
   for (int run = 0; run < 3; run++) {
     rmr_buffer pdf = {0};
     OK(PLANS_PDF(plans, 2, 1, nullptr, nullptr, nullptr, &pdf, nullptr));
@@ -602,6 +652,7 @@ static void merged_cuts(double gap, bool nested) {
 #endif
     rmr_buffer_free(&pdf);
   }
+
   rmr_plan_free(tall);
   rmr_plan_free(short_page);
 }
@@ -679,8 +730,10 @@ static void fallback_budget(double width, double height, size_t budget) {
   CHECK(page);
   unsigned int largest = 0;
   size_t vectors = 0;
+
   for (int i = 0; i < FPDFPage_CountObjects(page); i++)
     fallback_objects(FPDFPage_GetObject(page, i), &largest, &vectors, budget);
+
   CHECK(largest);
   printf("fallback %.1f x %.1f: %u-pixel side, budget %zu bytes\n", width,
          height, largest, budget);
@@ -711,16 +764,19 @@ static void outline_collection_cap(void) {
                    nullptr));
   FPDF_DOCUMENT native = FPDF_LoadMemDocument64(pdf.bytes, pdf.n, nullptr);
   CHECK(native);
+
   for (size_t cap = 0; cap <= entries; cap++) {
     size_t remaining = cap;
     bool overflow = false;
     FPDF_BOOKMARK first = rmr_linux_bookmark_next(native, nullptr, nullptr,
                                                   &remaining, &overflow);
     CHECK((first != nullptr) == (cap > 0));
+
     if (first) {
       FPDF_BOOKMARK next = rmr_linux_bookmark_next(native, nullptr, first,
                                                    &remaining, &overflow);
       CHECK((next != nullptr) == (cap > 1));
+
       if (next) {
         CHECK(!rmr_linux_bookmark_next(native, nullptr, next, &remaining,
                                        &overflow));
@@ -728,13 +784,16 @@ static void outline_collection_cap(void) {
         FPDF_BOOKMARK child = rmr_linux_bookmark_next(native, first, nullptr,
                                                       &remaining, &overflow);
         CHECK((child != nullptr) == (cap > 2));
+
         if (child)
           CHECK(!rmr_linux_bookmark_next(native, first, child, &remaining,
                                          &overflow));
       }
     }
+
     CHECK(!remaining && overflow == (cap < entries));
   }
+
   puts("native bookmark caps 0 through 3: siblings and children bounded");
   FPDF_CloseDocument(native);
   SOURCE_FREE(source);
@@ -754,6 +813,7 @@ static void tall_page(const char* directory, const char* name,
   OK(PAGE_PLAN(page, (rmr_point){1404, 1872}, RMR_EDGE_RIBBON, 0, nullptr,
                fonts, nullptr, &plan, nullptr));
   const rmr_plan* plans[] = {plan};
+
   for (int run = 0; run < 3; run++) {
     rmr_buffer out = {0};
     rmr_error e = {0};
@@ -766,11 +826,14 @@ static void tall_page(const char* directory, const char* name,
                       : !out.bytes && !strcmp(e.message, "PDF drawing failed"));
     rmr_buffer_free(&out);
   }
+
   rmr_plan_free(plan);
   rm_page_free(page);
   free(bytes);
 }
 
+/* Runs the regression inputs from the directory in argv[2] with the fonts in
+ * argv[1]: outlines, tall pages and eraser extents. */
 int main(int argc, char** argv) {
   CHECK(argc == 3);
   setvbuf(stdout, nullptr, _IOLBF, 0);

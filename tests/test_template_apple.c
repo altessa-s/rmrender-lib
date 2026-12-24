@@ -8,6 +8,8 @@
 
 #include "test.h"
 
+/* Draws a template path together with an eraser cut through it on the Apple
+ * backend and checks the rendered result. */
 int main(void) {
   rmr_element ink[] = {{.kind = RMR_MOVE, .end = {-20, 20}},
                        {.kind = RMR_LINE, .end = {20, 20}},

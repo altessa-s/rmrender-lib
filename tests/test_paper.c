@@ -6,6 +6,8 @@
 
 #include "test.h"
 
+/* Pins rmr_paper_points for A4, Letter and tablet paper and rmr_sheet_create
+ * for a given frame, scale and bounds. */
 int main(void) {
   rmr_point size;
   OK(rmr_paper_points(RMR_PAPER_A4, 1404, 1872, &size, nullptr));

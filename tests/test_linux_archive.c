@@ -32,6 +32,8 @@
 #define DOC "11111111-1111-1111-1111-111111111111"
 #define PAGE "22222222-2222-2222-2222-222222222222"
 #define DEAD "33333333-3333-3333-3333-333333333333"
+/* Runs the archive and document cases from archive_fixture.h on the Linux
+ * backend, using the sample archive and fonts in argv[1]. */
 int main(int argc, char** argv) {
   CHECK(argc == 2);
   archive_page_limit();
@@ -115,12 +117,28 @@ int main(int argc, char** argv) {
             document, nullptr, nullptr, RMR_PAPER_A4, 1, nullptr, nullptr,
             nullptr, &output, &report, &error) == RMR_ERR_UNSUPPORTED);
 
+  /* The recomposed export without options is the one with null options: the
+   * same file and the same report. */
+  rmr_buffer recomposed = {0}, optioned = {0};
+  OK(rmr_linux_document_pdf_recomposed(document, nullptr, nullptr, RMR_PAPER_A4,
+                                       0, nullptr, nullptr, nullptr,
+                                       &recomposed, &report, &error));
+  CHECK(report.document_pages == 2 && report.rendered_pages == 2);
+  OK(rmr_linux_document_pdf_recomposed_with_options(
+      document, nullptr, nullptr, RMR_PAPER_A4, 0, nullptr, nullptr, nullptr,
+      nullptr, &optioned, &report, &error));
+  CHECK(report.document_pages == 2 && same_bytes(&recomposed, &optioned));
+  rmr_buffer_free(&recomposed);
+  rmr_buffer_free(&optioned);
+
   rmr_archive_document_free(document);
 
   /* Failures keep the message of the check that tripped, including the
    * layout decoder's own, instead of a generic assembly failure. */
   char many[512] = "{\"pages\":[\"p\"";
+
   for (size_t i = 1; i < 100; i++) strcat(many, ",\"p\"");
+
   strcat(many, "]}");
   rmd_file many_file = {{name1, sizeof name1 - 1},
                         {(const uint8_t*)many, strlen(many)}};

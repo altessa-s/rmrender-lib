@@ -1,0 +1,198 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+2 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+3 0 obj
+<< /Type /Pages /Kids [8 0 R 10 0 R 4 0 R 14 0 R] /Count 4 >>
+endobj
+4 0 obj
+<< /Type /Pages /Parent 3 0 R /Rotate 270 /Kids [12 0 R] /Count 1 >>
+endobj
+5 0 obj
+<< /Type /Catalog /Pages 3 0 R >>
+endobj
+6 0 obj
+<< /Title (PDF geometry check) >>
+endobj
+7 0 obj
+<< /Length 1058 >>
+stream
+0 g
+BT /F2 13 Tf 24.00 812.00 Td (P1  PDF geometry check v1) Tj ET
+BT /F1 8.5 Tf 24.00 796.00 Td (Control: no CropBox, no rotation) Tj ET
+BT /F1 8 Tf 24.00 783.00 Td (With the Fineliner, thinnest size, black: draw a small X exactly through) Tj ET
+BT /F1 8 Tf 24.00 772.00 Td (the centre of every cross on this page. Nothing else.) Tj ET
+0.6 G 0.5 w 4.00 4.00 587.00 834.00 re S
+0 G 0.6 w
+283.50 421.00 m 311.50 421.00 l S
+297.50 407.00 m 297.50 435.00 l S
+0.35 g
+BT /F1 7 Tf 265.50 395.00 Td (P1-C \(298, 421\)) Tj ET
+0 G 0.6 w
+46.00 722.00 m 74.00 722.00 l S
+60.00 708.00 m 60.00 736.00 l S
+0.35 g
+BT /F1 7 Tf 28.00 696.00 Td (P1-TL \(60, 722\)) Tj ET
+0 G 0.6 w
+521.00 722.00 m 549.00 722.00 l S
+535.00 708.00 m 535.00 736.00 l S
+0.35 g
+BT /F1 7 Tf 503.00 696.00 Td (P1-TR \(535, 722\)) Tj ET
+0 G 0.6 w
+46.00 60.00 m 74.00 60.00 l S
+60.00 46.00 m 60.00 74.00 l S
+0.35 g
+BT /F1 7 Tf 28.00 34.00 Td (P1-BL \(60, 60\)) Tj ET
+0 G 0.6 w
+521.00 60.00 m 549.00 60.00 l S
+535.00 46.00 m 535.00 74.00 l S
+0.35 g
+BT /F1 7 Tf 503.00 34.00 Td (P1-BR \(535, 60\)) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 3 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 1 0 R /F2 2 0 R >> >> /Contents 7 0 R >>
+endobj
+9 0 obj
+<< /Length 1097 >>
+stream
+0 g
+BT /F2 13 Tf 114.00 770.00 Td (P2  PDF geometry check v1) Tj ET
+BT /F1 8.5 Tf 114.00 754.00 Td (CropBox [90 40 545 800] inside an A4 MediaBox) Tj ET
+BT /F1 8 Tf 114.00 741.00 Td (With the Fineliner, thinnest size, black: draw a small X exactly through) Tj ET
+BT /F1 8 Tf 114.00 730.00 Td (the centre of every cross on this page. Nothing else.) Tj ET
+0.6 G 0.5 w 94.00 44.00 447.00 752.00 re S
+0 G 0.6 w
+303.50 420.00 m 331.50 420.00 l S
+317.50 406.00 m 317.50 434.00 l S
+0.35 g
+BT /F1 7 Tf 285.50 394.00 Td (P2-C \(318, 420\)) Tj ET
+0 G 0.6 w
+136.00 680.00 m 164.00 680.00 l S
+150.00 666.00 m 150.00 694.00 l S
+0.35 g
+BT /F1 7 Tf 118.00 654.00 Td (P2-TL \(150, 680\)) Tj ET
+0 G 0.6 w
+471.00 680.00 m 499.00 680.00 l S
+485.00 666.00 m 485.00 694.00 l S
+0.35 g
+BT /F1 7 Tf 453.00 654.00 Td (P2-TR \(485, 680\)) Tj ET
+0 G 0.6 w
+136.00 100.00 m 164.00 100.00 l S
+150.00 86.00 m 150.00 114.00 l S
+0.35 g
+BT /F1 7 Tf 118.00 74.00 Td (P2-BL \(150, 100\)) Tj ET
+0 G 0.6 w
+471.00 100.00 m 499.00 100.00 l S
+485.00 86.00 m 485.00 114.00 l S
+0.35 g
+BT /F1 7 Tf 453.00 74.00 Td (P2-BR \(485, 100\)) Tj ET
+endstream
+endobj
+10 0 obj
+<< /Type /Page /Parent 3 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 1 0 R /F2 2 0 R >> >> /Contents 9 0 R /CropBox [90 40 545 800] >>
+endobj
+11 0 obj
+<< /Length 1065 >>
+stream
+0 g
+BT /F2 13 Tf 24.00 812.00 Td (P3  PDF geometry check v1) Tj ET
+BT /F1 8.5 Tf 24.00 796.00 Td (Rotate 270 inherited from the page tree) Tj ET
+BT /F1 8 Tf 24.00 783.00 Td (With the Fineliner, thinnest size, black: draw a small X exactly through) Tj ET
+BT /F1 8 Tf 24.00 772.00 Td (the centre of every cross on this page. Nothing else.) Tj ET
+0.6 G 0.5 w 4.00 4.00 587.00 834.00 re S
+0 G 0.6 w
+283.50 421.00 m 311.50 421.00 l S
+297.50 407.00 m 297.50 435.00 l S
+0.35 g
+BT /F1 7 Tf 265.50 395.00 Td (P3-C \(298, 421\)) Tj ET
+0 G 0.6 w
+46.00 722.00 m 74.00 722.00 l S
+60.00 708.00 m 60.00 736.00 l S
+0.35 g
+BT /F1 7 Tf 28.00 696.00 Td (P3-TL \(60, 722\)) Tj ET
+0 G 0.6 w
+521.00 722.00 m 549.00 722.00 l S
+535.00 708.00 m 535.00 736.00 l S
+0.35 g
+BT /F1 7 Tf 503.00 696.00 Td (P3-TR \(535, 722\)) Tj ET
+0 G 0.6 w
+46.00 60.00 m 74.00 60.00 l S
+60.00 46.00 m 60.00 74.00 l S
+0.35 g
+BT /F1 7 Tf 28.00 34.00 Td (P3-BL \(60, 60\)) Tj ET
+0 G 0.6 w
+521.00 60.00 m 549.00 60.00 l S
+535.00 46.00 m 535.00 74.00 l S
+0.35 g
+BT /F1 7 Tf 503.00 34.00 Td (P3-BR \(535, 60\)) Tj ET
+endstream
+endobj
+12 0 obj
+<< /Type /Page /Parent 4 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 1 0 R /F2 2 0 R >> >> /Contents 11 0 R >>
+endobj
+13 0 obj
+<< /Length 1098 >>
+stream
+0 g
+BT /F2 13 Tf 114.00 770.00 Td (P4  PDF geometry check v1) Tj ET
+BT /F1 8.5 Tf 114.00 754.00 Td (Rotate 90 on the page, CropBox [90 40 545 800]) Tj ET
+BT /F1 8 Tf 114.00 741.00 Td (With the Fineliner, thinnest size, black: draw a small X exactly through) Tj ET
+BT /F1 8 Tf 114.00 730.00 Td (the centre of every cross on this page. Nothing else.) Tj ET
+0.6 G 0.5 w 94.00 44.00 447.00 752.00 re S
+0 G 0.6 w
+303.50 420.00 m 331.50 420.00 l S
+317.50 406.00 m 317.50 434.00 l S
+0.35 g
+BT /F1 7 Tf 285.50 394.00 Td (P4-C \(318, 420\)) Tj ET
+0 G 0.6 w
+136.00 680.00 m 164.00 680.00 l S
+150.00 666.00 m 150.00 694.00 l S
+0.35 g
+BT /F1 7 Tf 118.00 654.00 Td (P4-TL \(150, 680\)) Tj ET
+0 G 0.6 w
+471.00 680.00 m 499.00 680.00 l S
+485.00 666.00 m 485.00 694.00 l S
+0.35 g
+BT /F1 7 Tf 453.00 654.00 Td (P4-TR \(485, 680\)) Tj ET
+0 G 0.6 w
+136.00 100.00 m 164.00 100.00 l S
+150.00 86.00 m 150.00 114.00 l S
+0.35 g
+BT /F1 7 Tf 118.00 74.00 Td (P4-BL \(150, 100\)) Tj ET
+0 G 0.6 w
+471.00 100.00 m 499.00 100.00 l S
+485.00 86.00 m 485.00 114.00 l S
+0.35 g
+BT /F1 7 Tf 453.00 74.00 Td (P4-BR \(485, 100\)) Tj ET
+endstream
+endobj
+14 0 obj
+<< /Type /Page /Parent 3 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 1 0 R /F2 2 0 R >> >> /Contents 13 0 R /CropBox [90 40 545 800] /Rotate 90 >>
+endobj
+xref
+0 15
+0000000000 65535 f 
+0000000015 00000 n 
+0000000112 00000 n 
+0000000214 00000 n 
+0000000291 00000 n 
+0000000375 00000 n 
+0000000424 00000 n 
+0000000473 00000 n 
+0000001582 00000 n 
+0000001718 00000 n 
+0000002866 00000 n 
+0000003028 00000 n 
+0000004145 00000 n 
+0000004283 00000 n 
+0000005433 00000 n 
+trailer
+<< /Size 15 /Root 5 0 R /Info 6 0 R >>
+startxref
+5607
+%%EOF
